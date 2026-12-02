@@ -32,7 +32,9 @@ function blank() {
 }
 
 const selected = computed(() => events.value.find((e) => e.id === form.value.event));
-const customFields = computed(() => selected.value?.fields ?? []);
+// The page's own questions, else (an edit link opened on a page without this event, e.g. one an
+// editor opened for a registration made before its page was recorded) the ones the API returns.
+const customFields = computed(() => selected.value?.fields ?? edit.value?.fields ?? []);
 const fmtDate = (iso) => {
   try {
     return new Intl.DateTimeFormat(langCode.value, { dateStyle: "full" }).format(new Date(iso + "T12:00:00"));
@@ -231,7 +233,7 @@ async function openEdit(raw) {
     const res = await fetch(`${REG.endpoint}/${encodeURIComponent(id)}?k=${encodeURIComponent(secret || "")}`);
     if (!res.ok) return showError(t.value.errorInvalidLink);
     const d = await res.json();
-    edit.value = { id, secret, eventLabel: d.eventLabel };
+    edit.value = { id, secret, eventLabel: d.eventLabel, fields: Array.isArray(d.fields) ? d.fields : [] };
     form.value = { ...blank(), event: d.event, name: d.name, phone: d.phone, email: d.email, people: d.people, notes: d.notes || "", extra: Object.fromEntries((d.extra || []).map((e) => [e.id, e.value])) };
     status.value = "idle";
   } catch {
