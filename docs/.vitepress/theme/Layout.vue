@@ -32,7 +32,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, defineAsyncComponent } from "vue";
+import { ref, computed, onMounted, defineAsyncComponent, provide } from "vue";
 import { useData, withBase } from "vitepress";
 import components from "./components";
 import { slugify, getSectionClasses } from "./../utils.js";
@@ -51,6 +51,10 @@ onMounted(() => {
 
 // Prefers live preview over static frontmatter
 const previewSections = ref(null);
+// Frontmatter of the previewed page (title, image, description, hideHero...). The Navbar
+// reads it (inject) so the hero follows the preview, not just the sections below it.
+const previewFrontmatter = ref(null);
+provide("previewFrontmatter", previewFrontmatter);
 const sections = computed(() => {
   return previewSections.value || frontmatter.value.sections || null;
 });
@@ -122,11 +126,19 @@ async function previewPage(message) {
     const data = pb.prepare(page);
     await pb.autocomplete(data, ctx.pages, ctx);
     const out = await pb.finalize(data, lang, ctx);
-    if (my === previewSeq) previewSections.value = out.sections;
+    if (my === previewSeq) {
+      const { sections: s, ...meta } = out;
+      previewSections.value = s;
+      // `events` (event cards in the stage) are only computed by the build: keep the site's.
+      previewFrontmatter.value = { events: frontmatter.value.events, ...meta };
+    }
   } catch (e) {
     // Never leave the preview blank: fall back to the raw sections.
     console.error("Preview processing failed, showing raw sections:", e);
-    if (my === previewSeq) previewSections.value = page.sections;
+    if (my === previewSeq) {
+      previewSections.value = page.sections;
+      previewFrontmatter.value = { events: frontmatter.value.events, ...page };
+    }
   }
 }
 

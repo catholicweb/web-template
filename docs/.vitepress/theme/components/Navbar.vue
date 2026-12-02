@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
 import { useData, useRoute } from "vitepress";
 import Image from "./Image.vue";
 import Hero from "./Hero.vue";
@@ -12,7 +12,10 @@ const route = useRoute();
 /* ------------------------------------------------------------------ *
  * Data
  * ------------------------------------------------------------------ */
-const fm = computed(() => page.value.frontmatter || {});
+// In the editor's live preview, Layout provides the previewed page's frontmatter so the
+// hero / event stage / backdrop show that page instead of the one the iframe loaded.
+const previewFrontmatter = inject("previewFrontmatter", null);
+const fm = computed(() => previewFrontmatter?.value || page.value.frontmatter || {});
 const cfg = computed(() => theme.value?.config || {});
 const title = computed(() => cfg.value.info?.title || "");
 const accentHue = computed(() => cfg.value.theme?.accentHue);
