@@ -173,6 +173,15 @@ export function findPlaceByName(name, config) {
   return null;
 }
 
+// "Size M;45" -> { label: "Size M", limit: 45 }; "Size M" -> { label: "Size M", limit: null }.
+// A trailing `;number` is the option's limit of people (config-api enforces it; see its
+// registration-limits.js, which must parse options the same way). The form only needs the labels.
+export function parseOption(line) {
+  const s = String(line ?? "").trim();
+  const m = s.match(/^(.*\S)\s*;\s*(\d{1,6})$/);
+  return m ? { label: m[1].trim(), limit: Number(m[2]) } : { label: s, limit: null };
+}
+
 // Extra questions of the sign-up form (editor `customFields`) -> [{ id, label, kind, options? }].
 const CUSTOM_KINDS = ["text", "textarea", "checkbox", "choice"];
 function asCustomFields(list) {
@@ -181,7 +190,7 @@ function asCustomFields(list) {
     .slice(0, 20)
     .map((f) => {
       const kind = CUSTOM_KINDS.includes(f.kind) ? f.kind : "text";
-      const options = kind === "choice" ? String(f.options ?? "").split("\n").map((s) => s.trim()).filter(Boolean) : undefined;
+      const options = kind === "choice" ? String(f.options ?? "").split("\n").map((s) => parseOption(s).label).filter(Boolean) : undefined;
       return { id: String(f.id), label: String(f.label).trim(), kind, ...(options ? { options } : {}) };
     });
 }
