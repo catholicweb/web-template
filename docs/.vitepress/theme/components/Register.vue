@@ -22,13 +22,15 @@ const status = ref("idle"); // idle | loading | sending | done | error
 const message = ref("");
 const emailSent = ref(true);
 const form = ref(blank());
-const edit = ref(null); // { id, secret, eventLabel }
+const edit = ref(null); // { id, secret, eventLabel, waitlist, editor, orig: { people, extra } }
+const avail = ref(null); // what is left for the selected event (config-api /availability), null = unknown
+const waitlisted = ref(false); // the registration just sent went to the waiting list
 const turnstileEl = ref(null);
 let widgetId = null;
 let token = "";
 
 function blank() {
-  return { event: "", name: "", phone: "", email: "", people: 1, notes: "", extra: {}, consent: false, website: "" };
+  return { event: "", name: "", phone: "", email: "", people: 1, notes: "", extra: {}, consent: false, website: "", waitlist: false, confirmPlace: false };
 }
 
 const selected = computed(() => events.value.find((e) => e.id === form.value.event));
@@ -60,6 +62,59 @@ const when = computed(() => {
   return parts.join(" — ");
 });
 
+// ---- Availability (limits set in the editor, enforced by config-api) -------
+// Loaded when the form opens and whenever another event is picked. Only a convenience: the server
+// has the last word (a 409 refreshes it), so a failed request just means "no limits known".
+let availSeq = 0;
+async function loadAvail(eventId) {
+  const seq = ++availSeq;
+  avail.value = null;
+  if (!eventId) return;
+  try {
+    const res = await fetch(`${REG.endpoint}/availability?site=${encodeURIComponent(REG.site)}&event=${encodeURIComponent(eventId)}`);
+    const out = await res.json().catch(() => null);
+    if (seq === availSeq && res.ok && out?.ok === true) avail.value = out;
+  } catch {
+    /* the server still enforces the limits */
+  }
+}
+watch(() => (open.value ? form.value.event : ""), loadAvail);
+
+// While editing, the places the registration already holds are its own to keep.
+const own = computed(() => (mode.value === "edit" && edit.value && !edit.value.waitlist ? edit.value.orig : null));
+const peopleNow = computed(() => Math.max(1, Number(form.value.people) || 1));
+const eventLeft = computed(() => (avail.value?.left == null ? null : avail.value.left + (own.value?.people ?? 0)));
+// Places left for an option of a limited question; null = no limit (or not known).
+function optionLeft(f, o) {
+  const s = avail.value?.options?.[f.id]?.[o];
+  if (!s) return null;
+  return s.left + (own.value && String(own.value.extra[f.id] ?? "") === o ? own.value.people : 0);
+}
+function optionText(f, o) {
+  const left = optionLeft(f, o);
+  if (left == null) return o;
+  if (left <= 0) return `${o} (${t.value.full})`;
+  return left <= 10 ? `${o} (${t.value.left.replace("{n}", left)})` : o;
+}
+// Why this registration cannot take a place (new registrations only): the whole event or a chosen
+// option has too few places left for this many people. It is then sent to the waiting list instead.
+// A closed event (max 0, past the end date) works like a full one: only the waiting list.
+function shortage(ignoreEnded) {
+  if (!avail.value) return null;
+  if (avail.value.closed && !(ignoreEnded && avail.value.closed === "ended")) return { kind: "closed" };
+  if (eventLeft.value != null && eventLeft.value < peopleNow.value) return { kind: "event" };
+  for (const f of customFields.value) {
+    const v = f.kind === "choice" ? form.value.extra[f.id] : "";
+    if (!v) continue;
+    const left = optionLeft(f, v);
+    if (left != null && left < peopleNow.value) return { kind: "option", option: v };
+  }
+  return null;
+}
+const blocked = computed(() => (mode.value === "new" ? shortage(false) : null));
+// Someone on the waiting list opens the link of their email once the organizers say there is room.
+const canTake = computed(() => mode.value === "edit" && edit.value?.waitlist === true && !edit.value.editor && !!avail.value && !shortage(true));
+
 // ---- URL <-> open state ---------------------------------------------------
 function setParam(value) {
   const u = new URL(location.href);
@@ -75,6 +130,7 @@ function openForm(eventId = "") {
   mode.value = "new";
   status.value = "idle";
   message.value = "";
+  waitlisted.value = false;
   form.value = blank();
   const match = events.value.find((e) => e.id === eventId);
   form.value.event = match ? match.id : events.value.length === 1 ? events.value[0].id : "";
@@ -162,6 +218,9 @@ const payload = () => ({
   email: form.value.email,
   people: Number(form.value.people),
   notes: form.value.notes,
+  // New: on the waiting list when a place cannot be taken. Edit: only an editor's link can change it.
+  ...(mode.value === "new" && blocked.value ? { waitlist: true } : {}),
+  ...(mode.value === "edit" && edit.value?.waitlist && (edit.value.editor ? !form.value.waitlist : canTake.value && form.value.confirmPlace) ? { waitlist: false } : {}),
   // Only when the page defines extra questions; otherwise an edit keeps the stored answers.
   ...(customFields.value.length
     ? {
@@ -203,6 +262,20 @@ async function submit() {
       });
     }
     const out = await res.json().catch(() => ({}));
+    // Limits changed since the form was loaded: show the new numbers (a full or closed event then
+    // offers the waiting list) instead of a generic error.
+    if (res.status === 409) {
+      resetWidget();
+      form.value.website = "";
+      if (out.code === "full" && out.availability) avail.value = out.availability;
+      else if (out.code === "closed" || out.code === "ended") {
+        avail.value = { ...(avail.value || {}), closed: out.code };
+        status.value = "idle";
+        message.value = "";
+        return;
+      }
+      return showError(t.value.errorFull);
+    }
     // Success only when the API explicitly confirms it (a new registration also carries its id):
     // a bare 2xx from a proxy, cache or error page must never read as "registered".
     const confirmed = out.ok === true && (mode.value === "edit" || typeof out.id === "string");
@@ -211,6 +284,7 @@ async function submit() {
       form.value.website = ""; // a password manager may have filled the hidden honeypot: let the retry through
       return showError(errorFor(res));
     }
+    waitlisted.value = mode.value === "new" && blocked.value !== null;
     emailSent.value = out.emailSent !== false;
     message.value = mode.value === "edit" ? t.value.savedText : "";
     status.value = "done";
@@ -231,8 +305,15 @@ async function openEdit(raw) {
     const res = await fetch(`${REG.endpoint}/${encodeURIComponent(id)}?k=${encodeURIComponent(secret || "")}`);
     if (!res.ok) return showError(t.value.errorInvalidLink);
     const d = await res.json();
-    edit.value = { id, secret, eventLabel: d.eventLabel };
-    form.value = { ...blank(), event: d.event, name: d.name, phone: d.phone, email: d.email, people: d.people, notes: d.notes || "", extra: Object.fromEntries((d.extra || []).map((e) => [e.id, e.value])) };
+    edit.value = {
+      id,
+      secret,
+      eventLabel: d.eventLabel,
+      waitlist: d.waitlist === true,
+      editor: d.editor === true,
+      orig: { people: Number(d.people) || 0, extra: Object.fromEntries((d.extra || []).map((e) => [e.id, e.value])) },
+    };
+    form.value = { ...blank(), waitlist: d.waitlist === true, event: d.event, name: d.name, phone: d.phone, email: d.email, people: d.people, notes: d.notes || "", extra: Object.fromEntries((d.extra || []).map((e) => [e.id, e.value])) };
     status.value = "idle";
   } catch {
     showError(t.value.errorGeneric);
@@ -286,8 +367,8 @@ onBeforeUnmount(() => {
         <p v-if="status === 'loading'">{{ t.loading }}</p>
 
         <div v-else-if="status === 'done'">
-          <p v-if="mode === 'new'" class="font-semibold">{{ t.doneTitle }}</p>
-          <p v-if="mode === 'new' && emailSent">{{ t.doneText.replace("{email}", form.email) }}</p>
+          <p v-if="mode === 'new'" class="font-semibold">{{ waitlisted ? t.waitTitle : t.doneTitle }}</p>
+          <p v-if="mode === 'new' && emailSent">{{ (waitlisted ? t.waitText : t.doneText).replace("{email}", form.email) }}</p>
           <p v-else-if="mode === 'new'">{{ t.doneNoMail }}</p>
           <p v-else>{{ message }}</p>
           <button type="button" class="mt-4 bg-accent text-white px-5 py-2 rounded-lg" @click="closeForm">{{ t.close }}</button>
@@ -298,6 +379,15 @@ onBeforeUnmount(() => {
           <div v-if="mode === 'edit'" class="rounded-lg bg-gray-100 p-3 text-sm">
             <strong>{{ edit.eventLabel }}</strong>
           </div>
+          <p v-if="mode === 'edit' && edit.waitlist" class="rounded-lg bg-amber-100 text-amber-900 p-3 text-sm" role="status">{{ t.waitBanner }}</p>
+          <label v-if="mode === 'edit' && edit.waitlist && edit.editor" class="flex items-start gap-2 text-sm">
+            <input v-model="form.waitlist" type="checkbox" class="mt-1" />
+            <span>{{ t.waitEditor }}</span>
+          </label>
+          <label v-if="canTake" class="flex items-start gap-2 text-sm font-medium">
+            <input v-model="form.confirmPlace" type="checkbox" class="mt-1" />
+            <span>{{ t.waitTake }}</span>
+          </label>
           <template v-else>
             <label v-if="events.length > 1" class="block text-sm font-medium">
               {{ t.event }}
@@ -336,12 +426,12 @@ onBeforeUnmount(() => {
               <span>{{ f.label }}</span>
             </label>
             <label v-else class="block text-sm font-medium">{{ f.label }}
-              <textarea v-if="f.kind === 'textarea'" v-model="form.extra[f.id]" rows="3" maxlength="1000" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"></textarea>
-              <select v-else-if="f.kind === 'choice'" v-model="form.extra[f.id]" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2">
+              <textarea v-if="f.kind === 'textarea'" v-model="form.extra[f.id]" required rows="3" maxlength="1000" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"></textarea>
+              <select v-else-if="f.kind === 'choice'" v-model="form.extra[f.id]" required class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2">
                 <option value="">—</option>
-                <option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
+                <option v-for="o in f.options" :key="o" :value="o">{{ optionText(f, o) }}</option>
               </select>
-              <input v-else v-model="form.extra[f.id]" maxlength="300" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+              <input v-else v-model="form.extra[f.id]" required maxlength="300" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
             </label>
           </template>
 
@@ -355,11 +445,15 @@ onBeforeUnmount(() => {
 
           <div v-if="mode === 'new'" ref="turnstileEl"></div>
 
+          <p v-if="blocked" class="rounded-lg bg-amber-100 text-amber-900 p-3 text-sm" role="status">
+            {{ blocked.kind === "closed" ? t.closed : blocked.kind === "event" ? t.blockedEvent : t.blockedOption.replace("{option}", blocked.option) }}
+          </p>
+
           <p v-if="status === 'error'" class="text-red-700 text-sm" role="alert">{{ message }}</p>
 
           <div class="flex flex-wrap gap-2 pt-1">
             <button type="submit" :disabled="status === 'sending'" class="bg-accent text-white font-medium px-5 py-2 rounded-lg disabled:opacity-60">
-              {{ status === "sending" ? t.sending : mode === "edit" ? t.save : t.submit }}
+              {{ status === "sending" ? t.sending : mode === "edit" ? t.save : blocked ? t.waitSubmit : t.submit }}
             </button>
             <button v-if="mode === 'edit'" type="button" :disabled="status === 'sending'" class="border border-red-600 text-red-700 px-5 py-2 rounded-lg" @click="cancelRegistration">
               {{ t.cancelReg }}
