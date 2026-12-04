@@ -30,7 +30,7 @@ let widgetId = null;
 let token = "";
 
 function blank() {
-  return { event: "", name: "", phone: "", email: "", people: 1, notes: "", extra: {}, consent: false, website: "", waitlist: false };
+  return { event: "", name: "", phone: "", email: "", people: 1, notes: "", extra: {}, consent: false, website: "", waitlist: false, confirmPlace: false };
 }
 
 const selected = computed(() => events.value.find((e) => e.id === form.value.event));
@@ -98,9 +98,10 @@ function optionText(f, o) {
 }
 // Why this registration cannot take a place (new registrations only): the whole event or a chosen
 // option has too few places left for this many people. It is then sent to the waiting list instead.
-const closed = computed(() => (mode.value === "new" ? avail.value?.closed || null : null));
-const blocked = computed(() => {
-  if (mode.value !== "new" || !avail.value || avail.value.closed) return null;
+// A closed event (max 0, past the end date) works like a full one: only the waiting list.
+function shortage(ignoreEnded) {
+  if (!avail.value) return null;
+  if (avail.value.closed && !(ignoreEnded && avail.value.closed === "ended")) return { kind: "closed" };
   if (eventLeft.value != null && eventLeft.value < peopleNow.value) return { kind: "event" };
   for (const f of customFields.value) {
     const v = f.kind === "choice" ? form.value.extra[f.id] : "";
@@ -109,9 +110,10 @@ const blocked = computed(() => {
     if (left != null && left < peopleNow.value) return { kind: "option", option: v };
   }
   return null;
-});
-
-// ---- URL <-> open state ---------------------------------------------------
+}
+const blocked = computed(() => (mode.value === "new" ? shortage(false) : null));
+// Someone on the waiting list opens the link of their email once the organizers say there is room.
+const canTake = computed(() => mode.value === "edit" && edit.value?.waitlist === true && !edit.value.editor && !!avail.value && !shortage(true)); ---------------------------------------------------
 function setParam(value) {
   const u = new URL(location.href);
   u.searchParams.delete("register");
@@ -216,7 +218,7 @@ const payload = () => ({
   notes: form.value.notes,
   // New: on the waiting list when a place cannot be taken. Edit: only an editor's link can change it.
   ...(mode.value === "new" && blocked.value ? { waitlist: true } : {}),
-  ...(mode.value === "edit" && edit.value?.editor && edit.value.waitlist ? { waitlist: form.value.waitlist === true } : {}),
+  ...(mode.value === "edit" && edit.value?.waitlist && (edit.value.editor ? !form.value.waitlist : canTake.value && form.value.confirmPlace) ? { waitlist: false } : {}),
   // Only when the page defines extra questions; otherwise an edit keeps the stored answers.
   ...(customFields.value.length
     ? {
@@ -258,14 +260,19 @@ async function submit() {
       });
     }
     const out = await res.json().catch(() => ({}));
-    // Limits changed since the form was loaded: show the new numbers (a full option then offers the
-    // waiting list) instead of a generic error.
+    // Limits changed since the form was loaded: show the new numbers (a full or closed event then
+    // offers the waiting list) instead of a generic error.
     if (res.status === 409) {
       resetWidget();
       form.value.website = "";
       if (out.code === "full" && out.availability) avail.value = out.availability;
-      else if (out.code === "closed" || out.code === "ended") avail.value = { ...(avail.value || {}), closed: out.code };
-      return showError(out.code === "full" ? t.value.errorFull : t.value.closed);
+      else if (out.code === "closed" || out.code === "ended") {
+        avail.value = { ...(avail.value || {}), closed: out.code };
+        status.value = "idle";
+        message.value = "";
+        return;
+      }
+      return showError(t.value.errorFull);
     }
     // Success only when the API explicitly confirms it (a new registration also carries its id):
     // a bare 2xx from a proxy, cache or error page must never read as "registered".
@@ -375,6 +382,10 @@ onBeforeUnmount(() => {
             <input v-model="form.waitlist" type="checkbox" class="mt-1" />
             <span>{{ t.waitEditor }}</span>
           </label>
+          <label v-if="canTake" class="flex items-start gap-2 text-sm font-medium">
+            <input v-model="form.confirmPlace" type="checkbox" class="mt-1" />
+            <span>{{ t.waitTake }}</span>
+          </label>
           <template v-else>
             <label v-if="events.length > 1" class="block text-sm font-medium">
               {{ t.event }}
@@ -390,9 +401,6 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <p v-if="closed" class="rounded-lg bg-amber-100 text-amber-900 p-3 text-sm" role="status">{{ t.closed }}</p>
-
-          <template v-if="!closed">
           <label class="block text-sm font-medium">{{ t.name }}
             <input v-model="form.name" required maxlength="120" autocomplete="name" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
           </label>
@@ -416,12 +424,12 @@ onBeforeUnmount(() => {
               <span>{{ f.label }}</span>
             </label>
             <label v-else class="block text-sm font-medium">{{ f.label }}
-              <textarea v-if="f.kind === 'textarea'" v-model="form.extra[f.id]" rows="3" maxlength="1000" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"></textarea>
-              <select v-else-if="f.kind === 'choice'" v-model="form.extra[f.id]" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2">
+              <textarea v-if="f.kind === 'textarea'" v-model="form.extra[f.id]" required rows="3" maxlength="1000" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"></textarea>
+              <select v-else-if="f.kind === 'choice'" v-model="form.extra[f.id]" required class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2">
                 <option value="">—</option>
                 <option v-for="o in f.options" :key="o" :value="o">{{ optionText(f, o) }}</option>
               </select>
-              <input v-else v-model="form.extra[f.id]" maxlength="300" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+              <input v-else v-model="form.extra[f.id]" required maxlength="300" class="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
             </label>
           </template>
 
@@ -436,7 +444,7 @@ onBeforeUnmount(() => {
           <div v-if="mode === 'new'" ref="turnstileEl"></div>
 
           <p v-if="blocked" class="rounded-lg bg-amber-100 text-amber-900 p-3 text-sm" role="status">
-            {{ blocked.kind === "event" ? t.blockedEvent : t.blockedOption.replace("{option}", blocked.option) }}
+            {{ blocked.kind === "closed" ? t.closed : blocked.kind === "event" ? t.blockedEvent : t.blockedOption.replace("{option}", blocked.option) }}
           </p>
 
           <p v-if="status === 'error'" class="text-red-700 text-sm" role="alert">{{ message }}</p>
@@ -449,8 +457,6 @@ onBeforeUnmount(() => {
               {{ t.cancelReg }}
             </button>
           </div>
-          </template>
-          <p v-else-if="status === 'error'" class="text-red-700 text-sm" role="alert">{{ message }}</p>
         </form>
 
         <p v-else-if="status === 'error'" class="text-red-700 text-sm" role="alert">{{ message }}</p>
