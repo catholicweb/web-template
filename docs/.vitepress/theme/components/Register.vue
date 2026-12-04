@@ -113,7 +113,9 @@ function shortage(ignoreEnded) {
 }
 const blocked = computed(() => (mode.value === "new" ? shortage(false) : null));
 // Someone on the waiting list opens the link of their email once the organizers say there is room.
-const canTake = computed(() => mode.value === "edit" && edit.value?.waitlist === true && !edit.value.editor && !!avail.value && !shortage(true)); ---------------------------------------------------
+const canTake = computed(() => mode.value === "edit" && edit.value?.waitlist === true && !edit.value.editor && !!avail.value && !shortage(true));
+
+// ---- URL <-> open state ---------------------------------------------------
 function setParam(value) {
   const u = new URL(location.href);
   u.searchParams.delete("register");
