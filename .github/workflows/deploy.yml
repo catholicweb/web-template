@@ -31,6 +31,7 @@ jobs:
         id: validate
         env:
           SITE_SLUG: ${{ inputs.site_slug }}
+          URL_INDEX_ALLOW_RESET: 1
         run: |
           if ! [[ "$SITE_SLUG" =~ ^[a-z0-9-]{1,63}$ ]]; then
             echo "::error::Invalid site_slug format: $SITE_SLUG"
