@@ -31,7 +31,6 @@ jobs:
         id: validate
         env:
           SITE_SLUG: ${{ inputs.site_slug }}
-          URL_INDEX_ALLOW_RESET: 1
         run: |
           if ! [[ "$SITE_SLUG" =~ ^[a-z0-9-]{1,63}$ ]]; then
             echo "::error::Invalid site_slug format: $SITE_SLUG"
@@ -72,6 +71,7 @@ jobs:
       - name: Fetch site config
         env:
           SITE_SLUG: ${{ needs.prepare.outputs.site_slug }}
+          URL_INDEX_ALLOW_RESET: 1
         run: node docs/.vitepress/fetch.js "$SITE_SLUG"
 
       - name: Run before build
@@ -86,8 +86,6 @@ jobs:
 
       - name: Build with VitePress
         run: npm run build
-        env:
-          URL_INDEX_ALLOW_RESET: 1
 
       - name: Upload build output
         id: upload
