@@ -435,6 +435,7 @@ async function run() {
         images: place.images,
         sections: place.sections,
         map: place,
+        name: place.name,
       }),
       // The header events are a plain list: no horizon term there.
       eventScope: { filter: `location:${place.name}` },
@@ -474,6 +475,7 @@ async function run() {
           overview: `"type":"${key}"`,
           // `data` carries the default location of the type, if any
           map: { name: data.name, geo: data.geo, address: data.address, focus: true },
+          name: title,
         }),
         title,
         slug,
@@ -499,6 +501,7 @@ async function run() {
           // calendar-core already merged the type's default sections with the event's own
           sections: ev.sections,
           map: { name: ev.place?.name, geo: ev.place?.geo, address: ev.place?.address, focus: true },
+          name: ev.title,
         }),
         title: ev.title,
         slug,
