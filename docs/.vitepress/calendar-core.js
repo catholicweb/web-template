@@ -231,6 +231,10 @@ export function buildEvents(config, now = new Date()) {
     // event with no sections of its own keeps the type's, and one with its own gets both.
     const sections = [...asSections(defaults_.sections), ...asSections(evt.sections)];
 
+    // What this event adds on its own (nothing inherited from the type), for the group overview block.
+    const own = { text: toArray(evt.notes || evt.description)[0], images: toArray(evt.images).filter(Boolean), sections: asSections(evt.sections) };
+    const hasOwn = !!(own.text || own.images.length || own.sections.length);
+
     const title = e.title || e.summary || "";
     const customFields = e.registration === true ? asCustomFields(e.customFields) : [];
     events.push({
@@ -262,6 +266,7 @@ export function buildEvents(config, now = new Date()) {
       ...(customFields.length ? { customFields } : {}),
       // Only for the page builder (createFiles.js strips it afterwards); left out when empty.
       ...(sections.length ? { sections } : {}),
+      ...(hasOwn ? { ownContent: own } : {}),
     });
   }
   return events;

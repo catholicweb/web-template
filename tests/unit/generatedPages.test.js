@@ -16,4 +16,9 @@ describe("generatedPage", () => {
     expect(page.sections).toEqual([]);
     expect(page.eventScope).toEqual(scope);
   });
+
+  it("adds the group overview before the map", () => {
+    const page = generatedPage({ theme: {}, scope, overview: '"type":"x"', map: { geo: "42.8, -1.6" } });
+    expect(kinds(page)).toEqual(["calendar", "overview", "map"]);
+  });
 });

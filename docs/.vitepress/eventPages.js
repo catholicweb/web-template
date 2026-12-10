@@ -113,7 +113,8 @@ export function localizeEventLinks(data, links) {
   const fix = (events) => (Array.isArray(events) ? events.map((ev) => (ev && links.has(ev.link) ? { ...ev, link: links.get(ev.link) } : ev)) : events);
   const out = { ...data };
   if (data.events) out.events = fix(data.events);
-  if (Array.isArray(data.sections)) out.sections = data.sections.map((s) => (s && Array.isArray(s.events) ? { ...s, events: fix(s.events) } : s));
+  // `events` (calendar, cards) and `items` (group overview) both carry links
+  if (Array.isArray(data.sections)) out.sections = data.sections.map((s) => (s && Array.isArray(s.events) ? { ...s, events: fix(s.events) } : s && Array.isArray(s.items) && s._block === "overview" ? { ...s, items: fix(s.items) } : s));
   return out;
 }
 
