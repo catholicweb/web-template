@@ -68,7 +68,9 @@ async function loadMap() {
 
   var bounds = L.latLngBounds(latLngBounds);
 
-  map.fitBounds(bounds, { padding: [40, 40] });
+  // Event / event-type pages (`focus`) centre on their own place, which may have no place page.
+  if (props.block.focus) map.setView(props.block.geo.split(",").map(Number), 16);
+  else map.fitBounds(bounds, { padding: [40, 40] });
 
   L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=cb1_2df3_1_08c8b82d39fd5531dad06748", { attribution: "Voyager", crossOrigin: "anonymous", maxZoom: 24 }).addTo(map);
 
@@ -135,6 +137,11 @@ function renderMarkers(lang) {
         marker._icon.classList.add("grayscale", "opacity-50");
       }
     });
+
+  if (props.block.focus) {
+    const marker = L.marker(props.block.geo.split(",").map(Number), { icon: smallIcon, title: props.block.name }).addTo(markersLayer);
+    marker._icon.classList.add("special");
+  }
 }
 </script>
 

@@ -44,53 +44,6 @@ describe("resolveMedia", () => {
   });
 });
 
-describe("substitute", () => {
-  it("replaces a whole-string double-brace token with the raw value", () => {
-    expect(createFiles.substitute({ title: "{{name}}" }, { name: "Leitza" }).title).toBe("Leitza");
-  });
-
-  it("accepts the legacy single-brace form", () => {
-    expect(createFiles.substitute({ title: "{name}" }, { name: "Leitza" }).title).toBe("Leitza");
-  });
-
-  it("substitutes inline tokens inside longer strings", () => {
-    expect(createFiles.substitute({ title: "Iglesia de {{name}}" }, { name: "Leitza" }).title).toBe(
-      "Iglesia de Leitza"
-    );
-  });
-
-  it("splices a whole-string array token into an array context", () => {
-    expect(createFiles.substitute({ list: ["{{images}}"] }, { images: ["a.webp", "b.webp"] }).list).toEqual([
-      "a.webp",
-      "b.webp",
-    ]);
-  });
-
-  it("clears unknown tokens", () => {
-    expect(createFiles.substitute({ title: "{{missing}}" }, {}).title).toBe("");
-  });
-
-  it("does not mutate the source template (deep clone)", () => {
-    const tpl = { s: [{ x: "{name}" }] };
-    const result = createFiles.substitute(tpl, { name: "N" });
-    expect(tpl.s[0].x).toBe("{name}");
-    expect(result.s[0].x).toBe("N");
-  });
-
-  it("lets inline tags override place fields", () => {
-    const result = createFiles.substitute(
-      { title: "{{foo}}" },
-      { name: "Leitza", tags: [{ key: "foo", value: "bar" }] }
-    );
-    expect(result.title).toBe("bar");
-  });
-
-  it("derives `image` from the first image in `images`", () => {
-    expect(createFiles.substitute({ src: "{image}" }, { images: ["x.webp"] }).src).toBe("x.webp");
-  });
-});
-
-
 describe("getConfig", () => {
   it("falls back to nested site.* / pages.languages fields", () => {
     const cfg = createFiles.getConfig();

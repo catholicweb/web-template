@@ -27,8 +27,7 @@ describe("placeLinksFor", () => {
     expect(Object.keys(links)).toHaveLength(1);
   });
 
-  it("returns nothing without a usable town template", () => {
-    expect(placeLinksFor(ctx([]), "Español:es")).toEqual({});
-    expect(placeLinksFor(ctx([{ ...template, sections: [] }]), "Español:es")).toEqual({});
+  it("needs no template page", () => {
+    expect(Object.keys(placeLinksFor(ctx([]), "Español:es"))).toHaveLength(1);
   });
 });

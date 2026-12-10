@@ -1,4 +1,4 @@
-import { slugify, getCode } from "./utils.js";
+import { slugify, getCode, isTemplatePage } from "./utils.js";
 import { translateValue } from "./translate-core.js";
 
 // Tiny stand-in for path.basename so this module stays browser-safe.
@@ -44,7 +44,7 @@ export function createNaming({ languages, dictionary }) {
 }
 
 // Ordered list of pages we emit .md files for — mirrors createFiles `run()`.
-// The town template (a {{name}} placeholder page) is never emitted and is
+// Old template pages are never emitted and are
 // filtered out before slug resolution so nav indices line up with emitted files.
 export function buildConfigPages(config, naming) {
   const raw =
@@ -52,12 +52,8 @@ export function buildConfigPages(config, naming) {
     (Array.isArray(config.pages) ? config.pages : null) ??
     config.list ??
     [];
-  const townTemplate =
-    raw.find((p) => p.protected == "Plantilla pueblos") ||
-    raw.find((p) => p.protected == "Plantilla templos")
-  const eventTemplate = raw.find((p) => p.protected == "Plantilla eventos");
   let pages = raw
-    .filter((p) => p !== townTemplate && p !== eventTemplate)
+    .filter((p) => !isTemplatePage(p))
     .map((p) => ({ ...p, slug: naming.resolveSlug(p) }));
   if (pages.length && !pages.some((p) => p.slug == "index"))
     pages[0] = { ...pages[0], slug: "index", home: true };

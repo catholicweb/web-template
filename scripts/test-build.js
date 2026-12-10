@@ -60,8 +60,8 @@ const EXPECTED = [
   "docs/eu/404.md", // injected 404 (eu)
   "docs/leitza.md", // town template, per info.places
   "docs/eu/leitza.md",
-  "docs/misa-2099-12-25.md", // event template, per pageperevent — date must stay in the URL
-  "docs/eu/misa-2099-12-25.md",
+  "docs/misa.md", // generated event page
+  "docs/eu/misa.md",
   "docs/aviso-legal-y-politica-de-privacidad.md", // generated legal/privacy page (es root)
   "docs/.vitepress/dist/index.html",
   "docs/.vitepress/dist/404.html",
