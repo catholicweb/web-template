@@ -1,5 +1,6 @@
 import { read, write, fs } from "./node_utils.js";
 import { extractValues, translateObject, translateValue } from "./translate-core.js";
+import { FEED_SECTIONS } from "./generatedPages.js";
 
 export { extractValues, translateObject, translateValue };
 
@@ -231,6 +232,9 @@ export async function buildDictionary() {
 
     // Calendar events (built from config.calendar.events) also carry text.
     for (const v of extractValues(read("./docs/public/calendar.json"))) valueSet.add(v);
+
+    // Titles of the automatic sections of generated pages (not in config.json).
+    for (const v of extractValues(FEED_SECTIONS)) valueSet.add(v);
 
     // Also extract hardcoded navbar group labels so they get translated.
     // NOTE: read() returns a gray-matter object for non-JSON files, not a string,

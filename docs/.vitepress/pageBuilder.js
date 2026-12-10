@@ -169,6 +169,17 @@ export function descriptionFromSections(sections, max = 160) {
   return "";
 }
 
+// Lowercase words only, without accents or punctuation.
+const words = (text) => String(text ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+// Does a video / post mention `name` (as whole words) in its title or playlist?
+// Used by the automatic feed sections (`match`); without a name everything passes.
+export function mentions(item, name) {
+  if (name === undefined) return true;
+  const needle = words(name);
+  return !!needle && [item?.title, item?.playlist].some((text) => ` ${words(text)} `.includes(` ${needle} `));
+}
+
 export async function postComplete(fm, ctx) {
   if (!fm.sections) return;
   const { NAMING, videos, instagram } = ctx;
@@ -237,6 +248,7 @@ async function completeSections(fm, ctx) {
     // gets an embeddable iframe src + YouTube thumbnail.
     if (fm.sections[i]._block == "video-channel") {
       fm.sections[i].elements = videos
+        .filter((obj) => mentions(obj, fm.sections[i].match))
         .filter((obj) =>
           JSON.stringify(obj)
             .toLowerCase()
@@ -259,6 +271,7 @@ async function completeSections(fm, ctx) {
       if (!fm.sections[i].elements.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "video-instagram") {
       fm.sections[i].elements = instagram
+        .filter((obj) => mentions(obj, fm.sections[i].match))
         .filter((obj) =>
           JSON.stringify(obj)
             .toLowerCase()
