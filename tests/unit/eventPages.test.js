@@ -7,7 +7,7 @@ import {
   eventPageSlug,
   typeKey,
 } from "../../docs/.vitepress/eventPages.js";
-import { createContext, prepare, autocomplete, substitute } from "../../docs/.vitepress/pageBuilder.js";
+import { createContext, prepare, autocomplete } from "../../docs/.vitepress/pageBuilder.js";
 import { buildEvents, sortEvents } from "../../docs/.vitepress/calendar-core.js";
 
 const types = [
@@ -182,17 +182,6 @@ describe("autocomplete wiring", () => {
     await autocomplete(data, ctx.pages, ctx);
     expect(data.sections[0].events.map((e) => e.title)).toEqual(["Campamento verano", "Catequesis"]);
     expect(data.sections[0].tags).not.toContain("hidden");
-  });
-
-  it("a type page template can filter the events of its type via {type}", () => {
-    const cfg = config();
-    cfg["event-types"].list[0].pageMode = "type";
-    const calendar = calendarOf(cfg);
-    const [page] = planEventPages({ config: cfg, calendar }).typePages;
-    const template = { title: "{title}", sections: [{ _block: "calendar", filter: '"type":"{type}"', title: "{title}" }] };
-    const out = substitute(template, page.data);
-    expect(out.sections[0].filter).toBe('"type":"catequesis"');
-    expect(out.sections[0].title).toBe("Catequesis");
   });
 });
 

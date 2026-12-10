@@ -5,7 +5,7 @@
 // All state comes from a `ctx` built by createContext(); I/O (oembed scraping,
 // geocoding, bible API) is injected via ctx.deps so Node and the browser can differ.
 import MarkdownIt from "markdown-it";
-import { applyComplexFilter, groupEvents, getAddress as rawGetAddress, assembleOrder, defaultTags, slugify } from "./utils.js";
+import { applyComplexFilter, groupEvents, getAddress as rawGetAddress, assembleOrder, defaultTags, slugify, hasHeaderEvents } from "./utils.js";
 import { translateObject } from "./translate-core.js";
 import { createNaming, getCode } from "./naming.js";
 import { getBibleReadings as rawGetBibleReadings, getAudio as rawGetAudio } from "./gospel.js";
@@ -123,14 +123,12 @@ export function render(text, index = 1) {
 
 // Links to the generated place pages, for the calendar tables: { "<place name>": "/<page>" }.
 // Same rule as createFiles.js: a page is generated for every named place (unless its
-// `createPage` is false) when a "Plantilla templos" page with sections exists. The href
+// `createPage` is false). The href
 // follows the emitted file name of `lang` (translated title), so it is language-specific
 // and already carries the language prefix. Keyed by the authored name, which is what the
 // events' `locations` hold (that field is not translated).
 export function placeLinksFor(ctx, lang) {
   const { config, NAMING } = ctx;
-  const template = (config?.pages?.list ?? []).find((p) => p.protected == "Plantilla templos");
-  if (!template || !Array.isArray(template.sections) || !template.sections.length) return {};
   const links = {};
   for (const place of config?.info?.places ?? []) {
     if (!place || !place.name || place.createPage === false) continue;
@@ -341,7 +339,8 @@ export async function autocomplete(fm, pages = [], ctx) {
       // does not drop the far events: it keeps them and sets `horizon` (months), so Calendar.vue
       // collapses them behind a "show more" button. `!withinHorizon` still filters.
       const soft = softHorizon(fm.sections[i].filter);
-      fm.sections[i].events = calendar.filter((obj) => applyEventFilter(obj, fm.sections[i].filter, new Date(), { soft }));
+      const { eventTitle } = fm.sections[i]; // generated single-event pages
+      fm.sections[i].events = calendar.filter((obj) => (eventTitle ? obj.title === eventTitle : applyEventFilter(obj, fm.sections[i].filter, new Date(), { soft })));
       if (soft) fm.sections[i].horizon = EVENT_HORIZON_MONTHS;
       if (!fm.sections[i].events?.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "eventCards") {
@@ -359,15 +358,15 @@ export async function autocomplete(fm, pages = [], ctx) {
         fm.sections[i] = { ...extra, ...fm.sections[i], address: extra.address || fm.sections[i].address };
       }
     }
+  }
 
-    // 47herri nav style: the home page shows every non-recurring event
-    // ("byday:empty"), while non-home pages show only events matching the page
-    // title. This replaces fm.events for the whole page.
-    if (THEME.navStyle == "47herri" || ( Array.isArray(THEME.navStyle) && THEME.navStyle.includes('showEvents') ) ) {
-      let filter = fm.home ? "byday:empty" : fm.title;
-      fm.events = calendar.filter((obj) => applyComplexFilter(obj, filter));
-      fm.faq = getEventFAQ(fm.events, fm.lang);
-    }
+  // 47herri nav style: the home page shows every non-recurring event ("byday:empty"),
+  // generated pages show their own events (`eventScope`), and other pages the events
+  // matching the page title. Outside the loop: a page may have no sections at all.
+  if (hasHeaderEvents(THEME)) {
+    const { eventTitle, filter = fm.home ? "byday:empty" : fm.title } = fm.eventScope ?? {};
+    fm.events = calendar.filter((obj) => (eventTitle ? obj.title === eventTitle : applyComplexFilter(obj, filter)));
+    fm.faq = getEventFAQ(fm.events, fm.lang);
   }
   // Sections tagged "hidden" are NOT dropped here: they're filtered out at render
   // time by Layout.vue (v-if="!section.tags?.includes('hidden')").
@@ -431,50 +430,3 @@ export function addMeta(fm, ctx) {
   }
 }
 
-
-// Deep-clone `template` (never mutating config) and replace {placeholders} with
-// each place's fields. Whole-string placeholders like {images} inject the raw
-// value (an array); inline {prop} placeholders are string-substituted. In an
-// array context a whole-string placeholder that resolves to an array is spliced
-// in (e.g. `list: ["{images}"]` -> `list: ["a.webp","b.webp"]`).
-export function substitute(template, place) {
-  const tags = Object.fromEntries((place.tags || []).map(item => [item.key, item.value]))
-  const ctx = { ...place, image: place.images?.[0], ...tags };
-  // The editor authors placeholders as `{{name}}` or `{name}` form.
-  // A whole-string token splices the raw value (arrays intact); inline tokens are string-substituted.
-  const TOKEN = /\{\{\s*([A-Za-z]\w*)\s*\}\}|\{([A-Za-z]\w*)\}/g;
-  const WHOLE = /^\s*(?:\{\{\s*([A-Za-z]\w*)\s*\}\}|\{([A-Za-z]\w*)\})\s*$/;
-  const replace = (s) => s.replace(TOKEN, (m, a, b) => (a || b) in ctx ? String(ctx[a || b]) : '');
-
-  const clone = structuredClone(template);
-  const walk = (node) => {
-    if (typeof node === "string") {
-      const whole = WHOLE.exec(node);
-      if (whole) {
-        const key = whole[1] || whole[2];
-        if (ctx[key] !== undefined) return ctx[key];
-      }
-      return replace(node);
-    }
-    if (Array.isArray(node)) {
-      const out = [];
-      for (const item of node) {
-        const r = walk(item);
-        if (Array.isArray(r)) out.push(...r);
-        else out.push(r);
-      }
-      return out;
-    }
-    if (node && typeof node === "object") {
-      const out = {};
-      for (const k of Object.keys(node)) {
-        let val = node[k];
-        if (['image','images','title','html','geo','address'].includes(k) && ctx[k] !== undefined && (val === "" || val === null || val === undefined || (Array.isArray(val) && val.length === 0))) val = "{" + k + "}";
-        out[k] = walk(val);
-      }
-      return out;
-    }
-    return node;
-  };
-  return walk(clone);
-}

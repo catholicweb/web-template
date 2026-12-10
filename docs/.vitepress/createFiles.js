@@ -11,13 +11,14 @@ import { printCSS, getFontCSS } from "./css.js";
 import { resolveTheme } from "./themeBuilder.js";
 import { fetchCalendar } from "./calendar.js";
 import { planEventPages, localizeEventLinks, eventPageSlug } from "./eventPages.js";
-import { asSections } from "./calendar-core.js";
 import { posterTexts } from "./posterLangs.js";
 import crypto from "crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { createContext, createResolveMedia, getConfigFrom, prepare, autocomplete, finalize, render, addMeta, bakeMedia as bakeMediaWith, substitute } from "./pageBuilder.js";
+import { createContext, createResolveMedia, getConfigFrom, prepare, autocomplete, finalize, render, addMeta, bakeMedia as bakeMediaWith } from "./pageBuilder.js";
+import { generatedPage } from "./generatedPages.js";
+import { isTemplatePage } from "./utils.js";
 import sharp from "sharp";
 
 
@@ -50,8 +51,6 @@ export function bakeMedia(node) {
   return bakeMediaWith(node, resolveMedia);
 }
 
-// substitute() lives in pageBuilder.js (pure); re-exported for the tests/other callers.
-export { substitute };
 
 let CFG = getConfig();
 let THEME = CFG.theme;
@@ -397,12 +396,8 @@ async function run() {
   // files — iterate that array instead of globbing docs/public/pages/*.md.
   const pagesArr = config.pages?.list ?? [];
   const places = config.info?.places ?? [];
-  const eventTemplate = pagesArr.find((p) => p.protected == "Plantilla eventos");
-  const townTemplate = pagesArr.find((p) => p.protected == "Plantilla templos")
 
-  // Authored pages = the pages.list minus the two template pages (town + event),
-  // which are only ever expanded per-place/per-event below, never emitted as a
-  // literal {{...}} page.
+  // Authored pages = the pages.list minus the old template pages.
   // Stable ids for URL history (urlIndex.js). Kept in a side table rather than on the
   // page objects, because every page field ends up in the emitted frontmatter.
   const urlIds = new WeakMap();
@@ -412,7 +407,7 @@ async function run() {
   const sourceLinks = new WeakMap();
 
   let pages = pagesArr
-    .filter((p) => p !== townTemplate && p !== eventTemplate)
+    .filter((p) => !isTemplatePage(p))
     .map((p) => track({ ...p, slug: NAMING.resolveSlug(p) }, p.id && `page:${p.id}`));
 
   // Home fallback: if none marked, the first hand-authored page becomes home.
@@ -424,39 +419,38 @@ async function run() {
     if (firstReal >= 0) pages[firstReal] = track({ ...pages[firstReal], slug: "index", home: true }, urlIds.get(pages[firstReal]));
   }
 
-  // Auto-generate one page per place when the checkbox is on, a towntemplate is
-  // authored, and an actual places list exists (skip otherwise).
-  if (townTemplate && Array.isArray(townTemplate.sections) && townTemplate.sections.length && places.length) {
-    const defaultSections = townTemplate.sections ?? []
-    for (const place of places) {
-      if (!place || !place.name || place.createPage === false ) continue; // legacy data might contain null/undefined createPage, only skip if strictly set to false
-      const placeSections = place?.sections ? (Array.isArray(place.sections) ? place.sections : [place.sections]) : [];
-      townTemplate.sections = [...defaultSections, ...placeSections ]
-      pages.push(track({
-        ...substitute(townTemplate, place),
-        title: place.name,
-        slug: slugify(place.name),
-        home: false,
-        group: "templos",
-        seo: { place: seoPlace(place) },
-      }, place.id && `place:${place.id}`));
-    }
+  // One page per place (unless its `createPage` is false); see generatedPages.js.
+  // An authored page with the same slug wins.
+  const authoredSlugs = new Set(pages.map((p) => p.slug));
+  for (const place of places) {
+    if (!place || !place.name || place.createPage === false) continue; // legacy data might contain null/undefined createPage
+    const slug = slugify(place.name);
+    if (authoredSlugs.has(slug)) continue;
+    pages.push(track({
+      ...generatedPage({
+        theme: ctx.THEME,
+        // By name on purpose: "Ermita de Doneztebe" events also show on "Doneztebe".
+        scope: { filter: `location:${place.name}&withinHorizon` },
+        text: place.description,
+        images: place.images,
+        sections: place.sections,
+        map: place,
+      }),
+      // The header events are a plain list: no horizon term there.
+      eventScope: { filter: `location:${place.name}` },
+      title: place.name,
+      slug,
+      home: false,
+      group: "templos",
+      seo: { place: seoPlace(place) },
+    }, place.id && `place:${place.id}`));
   }
 
-  // "Plantilla eventos" — same idea, for events: a page in pages.list marked
-  // protected:"Plantilla eventos" whose sections carry placeholders, expanded once
-  // per generated page. What gets a page is decided per event-type by its
-  // `pageMode` (see eventPages.js): "type" = one page for the type, "event" = one
-  // page per event of the type, "none" = no page. Types without a pageMode that
-  // are listed in the legacy pages.pageperevent array resolve to "event".
-  // Without a usable template nothing is generated, so the plan stays empty and
-  // eventCards never links to a page that does not exist.
-  const hasEventTemplate = !!(eventTemplate && Array.isArray(eventTemplate.sections) && eventTemplate.sections.length);
-  const eventPlan = hasEventTemplate
-    ? planEventPages({ config, calendar, takenSlugs: new Set(pages.map((p) => p.slug)) })
-    : planEventPages({ config: {}, calendar: [] });
+  // Event pages. What gets a page is decided per event-type and per event
+  // (see eventPages.js).
+  const eventPlan = planEventPages({ config, calendar, takenSlugs: new Set(pages.map((p) => p.slug)) });
   ctx.eventPages = eventPlan; // eventCards (pageBuilder.autocomplete) reads the same plan
-  const hasEventPages = hasEventTemplate && (eventPlan.typePages.length || eventPlan.eventPages.length);
+  const hasEventPages = !!(eventPlan.typePages.length || eventPlan.eventPages.length);
   // Sign-up form data for a generated event / type page (read by theme/components/Register.vue).
   // Only events with the `registration` switch take part; one without an editor id (e.g. imported
   // from a calendar) is keyed by its page slug.
@@ -467,14 +461,19 @@ async function run() {
     return list.length ? { registration: { events: list } } : {};
   };
   if (hasEventPages) {
-    const defaultSections = eventTemplate.sections ?? []
     for (const { type, key, title, slug, data } of eventPlan.typePages) {
-      // Template sections + the sections of the type (never mutate the shared template)
-      const typeTemplate = { ...eventTemplate, sections: [...defaultSections, ...asSections(type?.sections)] };
       for (const ev of calendar) if (ev?.type === key) ev.link = "/" + slug + "/"; // surface for event cards / calendar
       // No filenameMode:"original": the URL follows the translated title in every language.
       const typePage = track({
-        ...substitute(typeTemplate, data),
+        ...generatedPage({
+          theme: ctx.THEME,
+          scope: { filter: `"type":"${key}"` },
+          text: data.html,
+          images: type?.defaults?.images,
+          sections: type?.sections,
+          // `data` carries the default location of the type, if any
+          map: { name: data.name, geo: data.geo, address: data.address, focus: true },
+        }),
         title,
         slug,
         home: false,
@@ -489,13 +488,17 @@ async function run() {
     for (const { ev, slug } of eventPlan.eventPages) {
       // The slug is the event's title, e.g. /campamento-verano/.
       ev.link = "/" + slug + "/"; // surface for event cards / calendar
-      const data = { html: ev.notes?.[0], ...ev.place, ...ev, description: ev.notes?.[0] }
-      // Template sections + the extra sections of this event (calendar-core already merged
-      // the type's default sections with the event's own into ev.sections).
-      const pageTemplate = { ...eventTemplate, sections: [...defaultSections, ...asSections(ev.sections)] };
       // The URL follows the translated title in every language, like a type page's.
       const eventPage = track({
-        ...substitute(pageTemplate, data),
+        ...generatedPage({
+          theme: ctx.THEME,
+          scope: { eventTitle: ev.title },
+          text: ev.notes?.[0],
+          images: ev.images,
+          // calendar-core already merged the type's default sections with the event's own
+          sections: ev.sections,
+          map: { name: ev.place?.name, geo: ev.place?.geo, address: ev.place?.address, focus: true },
+        }),
         title: ev.title,
         slug,
         home: false,
