@@ -471,6 +471,7 @@ async function run() {
           text: data.html,
           images: type?.defaults?.images,
           sections: type?.sections,
+          overview: `"type":"${key}"`,
           // `data` carries the default location of the type, if any
           map: { name: data.name, geo: data.geo, address: data.address, focus: true },
         }),
@@ -544,12 +545,18 @@ async function run() {
     // Re-write calendar.json with the link field added to page-producing events
     // (pointing at the default language's page).
     const rootLinks = linkMaps.get(NAMING.TARGET_LANGS[0]);
-    write("./docs/public/calendar.json", calendar.map(({ sections, ...ev }) => (ev.link ? { ...ev, link: rootLinks.get(ev.link) ?? ev.link } : ev)));
+    write("./docs/public/calendar.json", calendar.map(({ sections, ownContent, ...ev }) => (ev.link ? { ...ev, link: rootLinks.get(ev.link) ?? ev.link } : ev)));
   }
 
   // Page content is only needed above; keep it out of the events that end up in every
   // calendar / eventCards block of the emitted pages.
-  for (const ev of calendar) if (ev) delete ev.sections;
+  ctx.eventContent = new Map(); // read by the group overview block (pageBuilder.autocomplete)
+  for (const ev of calendar) {
+    if (!ev) continue;
+    if (ev.ownContent) ctx.eventContent.set(ev, ev.ownContent);
+    delete ev.sections;
+    delete ev.ownContent;
+  }
 
   // Every URL this build emits, with the id of the page behind it (see urlIndex.js).
   const urlRecords = [];

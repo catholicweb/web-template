@@ -181,6 +181,18 @@ export async function postComplete(fm, ctx) {
   const summary = buildSummary(fm, { text: descriptionFromSections(fm.sections, 600), siteTitle: ctx.CFG?.title });
   if (summary) fm.metaDescription = summary;
   addMeta(fm, ctx);
+  await completeSections(fm, ctx);
+
+  // FAQ derived from the page's events — computed once (it doesn't depend on per-section state).
+  if (fm.events) {
+    fm.faq = getEventFAQ(fm.events, fm.lang);
+  }
+}
+
+// Per-language rendering of `fm.sections` (also used for the group overview's nested sections).
+async function completeSections(fm, ctx) {
+  const { NAMING, videos, instagram } = ctx;
+  const { getAudio, getBibleReadings } = ctx.deps;
   for (var i = 0; i < fm.sections.length; i++) {
     if (typeof fm.sections[i].html === "string") {
       fm.sections[i].html = render(fm.sections[i].html, i);
@@ -267,17 +279,12 @@ export async function postComplete(fm, ctx) {
       fm.sections[i].placeLinks = placeLinksFor(ctx, fm.lang);
       // Day of the build: what Calendar.vue renders (and hydrates) with, until the browser knows its own date.
       fm.sections[i].builtAt = buildDay();
+    } else if (fm.sections[i]._block == "overview") {
+      for (const item of fm.sections[i].items ?? []) await completeSections({ lang: fm.lang, sections: item.sections }, ctx);
     } else if (fm.sections[i]._block == "gospel") {
       fm.sections[i].gospel = await getBibleReadings({ lang: getCode(fm.lang), date: new Date(), gospelOnly: !fm.sections[i].readings });
     }
 
-  }
-
-  // FAQ derived from the page's events — computed once, after the section loop
-  // (it doesn't depend on per-section state and was previously recomputed on
-  // every iteration).
-  if (fm.events) {
-    fm.faq = getEventFAQ(fm.events, fm.lang);
   }
 }
 
@@ -303,6 +310,29 @@ export function resolveLinkElement(url, pages, translatedNames) {
   if (!page) return null;
   const file = page.slug + (translatedNames ? ".md" : ""); // index.md / index both handled by filename()
   return { title: page.title || "", description: page.description || "", image: page.image || "", aspect: 16 / 9, file };
+}
+
+
+// Group overview: one entry per upcoming event matching `filter` that has content of its own
+// (past events are already left out of the calendar). Its sections go through the same
+// transforms as page sections.
+async function overviewItems(filter, pages, ctx) {
+  const items = [];
+  for (const ev of ctx.calendar) {
+    if (!applyEventFilter(ev, filter)) continue;
+    const own = ctx.eventContent?.get(ev) ?? ev.ownContent;
+    if (!own) continue;
+    const sections = [
+      ...(own.text ? [{ type: "text", html: own.text }] : []),
+      ...(own.images.length ? [{ type: "gallery", images: [...own.images] }] : []),
+      ...structuredClone(own.sections).filter((s) => (s._block || s.type) !== "overview"), // no recursion
+    ];
+    const inner = prepare({ sections }, "overview");
+    // No header events for the nested content
+    await autocomplete(inner, pages, { ...ctx, THEME: {} });
+    items.push({ title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, locations: ev.locations, link: ev.link, sections: inner.sections });
+  }
+  return items;
 }
 
 
@@ -343,6 +373,9 @@ export async function autocomplete(fm, pages = [], ctx) {
       fm.sections[i].events = calendar.filter((obj) => (eventTitle ? obj.title === eventTitle : applyEventFilter(obj, fm.sections[i].filter, new Date(), { soft })));
       if (soft) fm.sections[i].horizon = EVENT_HORIZON_MONTHS;
       if (!fm.sections[i].events?.length) (fm.sections[i].tags ??= []).push("hidden");
+    } else if (fm.sections[i]._block == "overview") {
+      fm.sections[i].items = await overviewItems(fm.sections[i].filter, pages, ctx);
+      if (!fm.sections[i].items.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "eventCards") {
       // One card per event of the selected types (legacy), plus a card for every
       // other type/event that has its own page (see eventPages.js).
