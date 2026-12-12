@@ -153,13 +153,11 @@
 </template>
 
 <script setup>
-import { ref, computed, inject } from "vue";
-import { useData } from "vitepress";
-const { theme } = useData();
+import { computed } from "vue";
+import { useSite } from "../previewState.js";
+const { config, nav } = useSite();
 import { grid } from "./../../utils.js";
-const config = ref(theme.value.config || {});
-const previewTheme = inject("previewTheme", null); // unsaved theme (editor live preview)
-const siteTheme = computed(() => previewTheme?.value ?? theme.value?.config?.theme ?? {});
+const siteTheme = computed(() => config.value.theme ?? {});
 const navStyle = computed(() => siteTheme.value.navStyle);
 const footerStyle = computed(() => siteTheme.value.footerStyle || "auto");
 
@@ -177,7 +175,7 @@ const firstContact = computed(() => {
 });
 
 const sitemapLinks = computed(() => {
-  const navData = theme.value?.nav || {};
+  const navData = nav.value;
   const firstLangNav = Object.values(navData)[0];
   if (!Array.isArray(firstLangNav)) return [];
   // Flatten nav items to get top-level links

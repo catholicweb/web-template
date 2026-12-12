@@ -6,6 +6,7 @@
 //      followed by the YouTube videos and Instagram posts that mention its name
 //   4. a map, only when there are coordinates
 import { hasHeaderEvents } from "./utils.js";
+import { eventPageSlug } from "./eventPages.js";
 
 const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter(Boolean);
 
@@ -96,4 +97,14 @@ export function eventContent(ev, theme) {
     }),
     title: ev.title,
   };
+}
+
+// Sign-up form data for a generated event / type page (read by theme/components/Register.vue).
+// Only events with the `registration` switch take part; one without an editor id (e.g. imported
+// from a calendar) is keyed by its page slug.
+export function registrationFor(evs) {
+  const list = evs
+    .filter((ev) => ev?.registration === true)
+    .map((ev) => ({ id: ev.id || eventPageSlug(ev), title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, place: ev.locations?.[0] ?? "", ...(ev.customFields?.length ? { fields: ev.customFields } : {}) }));
+  return list.length ? { registration: { events: list } } : {};
 }

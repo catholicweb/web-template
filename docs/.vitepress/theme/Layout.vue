@@ -32,12 +32,13 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, computed, onMounted, defineAsyncComponent, provide } from "vue";
-import { useData, withBase } from "vitepress";
+import { ref, computed, markRaw, onMounted, defineAsyncComponent } from "vue";
+import { useData, useRoute, withBase } from "vitepress";
 import components from "./components";
 import { slugify, getSectionClasses } from "./../utils.js";
 import NotFound from "./components/NotFound.vue";
 import { generateThemeCSS } from "../themeBuilder.js";
+import { preview } from "./previewState.js";
 
 const { page, frontmatter } = useData();
 
@@ -49,18 +50,17 @@ onMounted(() => {
   posterOpen.value = new URLSearchParams(location.search).has("print") && !!(seo?.event || seo?.events?.length || frontmatter.value?.sections?.length);
 });
 
-// Prefers live preview over static frontmatter
-const previewSections = ref(null);
-// Frontmatter of the previewed page (title, image, description, hideHero...). The Navbar
-// reads it (inject) so the hero follows the preview, not just the sections below it.
-const previewFrontmatter = ref(null);
-provide("previewFrontmatter", previewFrontmatter);
-// Unsaved theme from the Design tab: the Navbar and Footer prefer it over the published one.
-const previewTheme = shallowRef(null);
-provide("previewTheme", previewTheme);
-const sections = computed(() => {
-  return previewSections.value || frontmatter.value.sections || null;
-});
+const sections = computed(() => frontmatter.value.sections || null);
+
+// Live preview: swap the loaded page's frontmatter for the previewed one. Everything that
+// reads it (hero, FAQ, sign-up form, labels...) follows, through VitePress's own useData().
+const route = useRoute();
+let loaded = null; // the frontmatter the iframe came with
+function showPreview(meta) {
+  loaded ??= route.data.frontmatter;
+  // `events` (header event cards) is only computed for some themes: else keep the site's.
+  route.data = markRaw({ ...route.data, isNotFound: false, frontmatter: { events: loaded.events, ...meta } });
+}
 
 function getBlockComponent(block = "gallery") {
   const name = block.split("-")[0].replace(/(^\w)/g, (s) => s.toUpperCase());
@@ -105,14 +105,16 @@ async function buildPreviewContext(editorConfig) {
   const calendar = editorConfig ? source.previewCalendar(config, statics.calendar) : statics.calendar;
   // The theme also drives content (header events, default hero image): use the unsaved one.
   // `image` keeps the published fallback that fetch.js fills in.
-  const theme = previewTheme.value;
-  return createContext({
+  const theme = preview.value.theme;
+  const ctx = createContext({
     config: theme ? { ...config, theme: { ...theme, image: theme.image || config.theme?.image } } : config,
     calendar,
     videos: statics.videos,
     instagram: statics.instagram,
     dictionary: statics.dictionary,
   });
+  // `site`: the unsaved config, for the navbar / footer / blocks (only when the editor sent one).
+  return { ...ctx, site: editorConfig ? config : undefined };
 }
 
 let previewSeq = 0; // drop results of superseded (slow) previews
@@ -124,7 +126,7 @@ async function previewPage(message) {
   let page = structuredClone(message.pages); // the pipeline must not mutate what we may re-run
   try {
     // `source` ({ kind, typeId, config }) is sent by the editor; older editors send neither.
-    const [ctx, pb, { previewPageFor }] = await Promise.all([
+    const [ctx, pb, { previewPageFor, previewNav }] = await Promise.all([
       buildPreviewContext(message.source?.config ?? message.config),
       import("../pageBuilder.js"),
       import("../previewSource.js"),
@@ -137,19 +139,13 @@ async function previewPage(message) {
     const data = pb.prepare(page);
     await pb.autocomplete(data, ctx.pages, ctx);
     const out = await pb.finalize(data, lang, ctx);
-    if (my === previewSeq) {
-      const { sections: s, ...meta } = out;
-      previewSections.value = s;
-      // `events` (event cards in the stage) are only computed by the build: keep the site's.
-      previewFrontmatter.value = { events: frontmatter.value.events, ...meta };
-    }
+    if (my !== previewSeq) return;
+    showPreview(out);
+    if (ctx.site) preview.value = { ...preview.value, config: ctx.site, nav: previewNav(ctx) };
   } catch (e) {
     // Never leave the preview blank: fall back to the raw sections.
     console.error("Preview processing failed, showing raw sections:", e);
-    if (my === previewSeq) {
-      previewSections.value = page.sections;
-      previewFrontmatter.value = { events: frontmatter.value.events, ...page };
-    }
+    if (my === previewSeq) showPreview(page);
   }
 }
 
@@ -162,7 +158,7 @@ onMounted(() => {
 
     try {
       if (event.data.theme) {
-        previewTheme.value = event.data.theme;
+        preview.value = { ...preview.value, theme: event.data.theme };
         // The browser ignores Tailwind's `@theme`: expose those variables as plain :root ones.
         const css = generateThemeCSS(event.data.theme).replace(/^@theme\s*\{/m, ":root {");
         const existing = document.querySelector('link[href*="style.css"]');

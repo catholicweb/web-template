@@ -1,8 +1,7 @@
-import { slugify } from "./utils.js";
 import { read, fg, path } from "./node_utils.js";
 import { dictionary, translateValue } from "./translate.js";
 import { createNaming, buildConfigPages, getCode } from "./naming.js";
-import { translateNavLabel, navComparator } from "./navLabels.js";
+import { buildAutoNav, navLabel as tr } from "./navLabels.js";
 
 export function locales(languages) {
   const loc = {};
@@ -22,72 +21,10 @@ export async function generateNav(config) {
 
   // Otherwise, generate automatically
   const files = await fg(["**/*.md", "!aviso-legal*", "!**/404.md"], { cwd: docsDir, absolute: false });
-  const groups = {}; // lang -> { groupKey -> { text, link, group? }[] }
-  const flat = {};    // lang -> array of flat nav items
-  const homes = {};   // lang -> home nav item (always listed first)
-
-  for (const f of files) {
-    const { data } = read(`docs/${f}`);
-    if (!data.lang) continue;
-
-    const lang = data.lang;
-    const base = "/" + f.replace(/index\.md$/, "").replace(/\.md$/, "");
-
-    // The home page is shown as the first nav entry ("Portada" / translated).
-    if (data.home || /(^|\/)index\.md$/.test(f)) {
-      homes[lang] ??= { text: tr(groupLabels.home, lang), link: base };
-      continue;
-    }
-
-    const sections = data.sections ?? [];
-
-    const items = sections
-      .filter((s) => s?.title?.trim())
-      .map((s) => ({
-        text: s.title.trim(),
-        link: `${base}#${slugify(s.title)}`,
-      }));
-
-    const pageNav = items.length ? { text: data.title, items, link: base } : { text: data.title, link: base };
-    const groupKey = data.group;
-
-    if (groupKey) {
-      (groups[lang] ??= {})[groupKey] ??= [];
-      groups[lang][groupKey].push(pageNav);
-    } else {
-      (flat[lang] ??= []).push(pageNav);
-    }
-  }
-
-  // Home first, then the loose pages, then the menus. Everything but the home is
-  // sorted alphabetically using the rules of each language.
-  const nav = {};
-  for (const lang of new Set([...Object.keys(homes), ...Object.keys(flat), ...Object.keys(groups)])) {
-    const byText = navComparator(lang);
-    const langNav = homes[lang] ? [homes[lang]] : [];
-    langNav.push(...[...(flat[lang] || [])].sort(byText));
-    const menus = Object.entries(groups[lang] || {})
-      .filter(([, children]) => children?.length) // don't show empty groups
-      .map(([key, children]) => ({ text: tr(groupLabels[key] || key, lang), items: [...children].sort(byText) }))
-      .sort(byText);
-    langNav.push(...menus);
-    nav[lang] = langNav;
-  }
-  return nav;
-}
-
-// Labels for the auto-generated nav. NOTE: translate.js extracts every quoted
-// string of this object (regex on the source) so they get translated — keep the
-// object literal flat, with double-quoted values. `home` is the label of the
-// home page entry; the other keys are page `group` names.
-const groupLabels = { home: "Portada", templos: "Parroquias", eventos: "Actividades" };
-
-// Hardcoded translation first (navLabels.js), then the LLM dictionary, then the source text.
-function tr(str, lang) {
-  const hardcoded = translateNavLabel(str, lang);
-  if (hardcoded) return hardcoded;
-  const d = dictionary[lang] || {};
-  return translateValue(str, d) || str;
+  return buildAutoNav(
+    files.map((path) => ({ path, data: read(`docs/${path}`).data })),
+    dictionary,
+  );
 }
 
 // Resolve a nav link to an emitted page. Link is either a page id (the editor's
@@ -158,7 +95,7 @@ async function generateManualNav(config) {
     }
     for (const lang in perLang) {
       if (!perLang[lang].length) continue;
-      (nav[lang] ??= []).push({ text: tr(section.title, lang), items: perLang[lang] });
+      (nav[lang] ??= []).push({ text: tr(section.title, lang, dictionary), items: perLang[lang] });
     }
   }
   return nav;
