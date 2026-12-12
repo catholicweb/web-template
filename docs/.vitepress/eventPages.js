@@ -124,7 +124,7 @@ function findPlace(config, id) {
 }
 
 // Placeholder data for a type page's template, mirroring what per-event pages get.
-function typePageData(config, type) {
+export function typePageData(config, type) {
   const d = type.defaults ?? {};
   const text = first(d.notes) || first(d.description);
   const place = findPlace(config, first(d.location));

@@ -94,19 +94,15 @@ function loadStatics() {
   })());
 }
 
-// With an editor-supplied config we recompute native events from it (unsaved
-// event edits show up). ICS-imported events only exist in the published
-// calendar.json, so they are omitted in that case.
+// With an editor-supplied config, unsaved events / places / groups show up (previewSource.js).
 async function buildPreviewContext(editorConfig) {
-  const [statics, { createContext }, calendarCore] = await Promise.all([
+  const [statics, { createContext }, source] = await Promise.all([
     loadStatics(),
     import("../pageBuilder.js"),
-    import("../calendar-core.js"),
+    import("../previewSource.js"),
   ]);
-  const config = editorConfig ?? statics.config;
-  const calendar = editorConfig
-    ? calendarCore.sortEvents(calendarCore.buildEvents(editorConfig))
-    : statics.calendar;
+  const config = editorConfig ? source.previewConfig(statics.config, editorConfig) : statics.config;
+  const calendar = editorConfig ? source.previewCalendar(config, statics.calendar) : statics.calendar;
   // The theme also drives content (header events, default hero image): use the unsaved one.
   // `image` keeps the published fallback that fetch.js fills in.
   const theme = previewTheme.value;
@@ -125,9 +121,16 @@ let lastPageMessage = null; // re-rendered when the theme changes
 async function previewPage(message) {
   const my = ++previewSeq;
   lastPageMessage = message;
-  const page = structuredClone(message.pages); // the pipeline must not mutate what we may re-run
+  let page = structuredClone(message.pages); // the pipeline must not mutate what we may re-run
   try {
-    const [ctx, pb] = await Promise.all([buildPreviewContext(message.config), import("../pageBuilder.js")]);
+    // `source` ({ kind, typeId, config }) is sent by the editor; older editors send neither.
+    const [ctx, pb, { previewPageFor }] = await Promise.all([
+      buildPreviewContext(message.source?.config ?? message.config),
+      import("../pageBuilder.js"),
+      import("../previewSource.js"),
+    ]);
+    // Places, groups and events: add the sections the build injects.
+    page = previewPageFor(message.source, page, ctx);
     const langs = ctx.NAMING.TARGET_LANGS;
     const lang = langs.find((l) => l === message.lang || l.split(":")[1] === message.lang) ?? langs[0];
 
