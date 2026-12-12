@@ -1,39 +1,33 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useData, useRoute } from "vitepress";
 import Image from "./Image.vue";
 import Hero from "./Hero.vue";
 import EventCards from "./EventCards.vue";
 import { getCode } from "./../../utils.js";
+import { useSite } from "../previewState.js";
 
-const { theme, site, page } = useData();
+const { site, page } = useData();
 const route = useRoute();
 
 /* ------------------------------------------------------------------ *
  * Data
  * ------------------------------------------------------------------ */
-// In the editor's live preview, Layout provides the previewed page's frontmatter so the
-// hero / event stage / backdrop show that page instead of the one the iframe loaded.
-const previewFrontmatter = inject("previewFrontmatter", null);
-const fm = computed(() => previewFrontmatter?.value || page.value.frontmatter || {});
-const previewTheme = inject("previewTheme", null); // unsaved theme (editor live preview)
-const cfg = computed(() => {
-  const config = theme.value?.config || {};
-  return previewTheme?.value ? { ...config, theme: previewTheme.value } : config;
-});
+const fm = computed(() => page.value.frontmatter || {}); // the previewed page's in the editor
+const { config: cfg, nav: siteNav } = useSite(); // previewed or published
 const title = computed(() => cfg.value.info?.title || "");
 const accentHue = computed(() => cfg.value.theme?.accentHue);
 
 const siteLanguages = computed(() => {
   const langs = cfg.value.languages;
-  return langs?.length ? langs : Object.keys(theme.value.nav || {});
+  return langs?.length ? langs : Object.keys(siteNav.value);
 });
 
 // 404 pages have no frontmatter.lang → derive it from the locale.
 const currentLang = computed(() => {
   if (fm.value.lang) return fm.value.lang;
   const found = siteLanguages.value.find((l) => l.split(":")[1] === site.value?.lang);
-  return found || Object.keys(theme.value.nav || {})[0] || "";
+  return found || Object.keys(siteNav.value)[0] || "";
 });
 
 const langHome = (l) => (l === siteLanguages.value[0] ? "/" : `/${getCode(l)}/`);
@@ -46,7 +40,7 @@ const langEntries = computed(() => {
 });
 
 const nav = computed(() => {
-  const items = theme.value.nav?.[currentLang.value] || [];
+  const items = siteNav.value[currentLang.value] || [];
   return items.length === 1 ? (items[0].items ?? items) : items;
 });
 

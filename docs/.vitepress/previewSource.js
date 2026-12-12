@@ -1,8 +1,11 @@
 // Live preview: turns what the editor is editing into the page the build would make.
 // Browser-safe (bundled into Layout.vue on demand).
 import { buildEvents, sortEvents } from "./calendar-core.js";
-import { typeKey, typeTitle, typePageData } from "./eventPages.js";
-import { placeContent, typeContent, eventContent } from "./generatedPages.js";
+import { typeKey, typeTitle, typePageData, planEventPages } from "./eventPages.js";
+import { placeContent, typeContent, eventContent, registrationFor } from "./generatedPages.js";
+import { buildConfigPages } from "./naming.js";
+import { buildAutoNav, navLabel } from "./navLabels.js";
+import { translateValue } from "./translate-core.js";
 import { slugify } from "./utils.js";
 
 // The editor's unsaved config over the published one, keeping what only fetch.js knows
@@ -14,6 +17,8 @@ export function previewConfig(published = {}, edited = {}) {
     _media: published._media ?? edited._media,
     languages: published.languages ?? edited.languages,
     info: { ...published.info, ...edited.info },
+    // Same rule as fetch.js: a manual menu may live under pages.nav.
+    nav: edited.pages ? (edited.nav ?? edited.pages.nav ?? []) : published.nav,
     theme: edited.theme ?? published.theme,
   };
 }
@@ -41,13 +46,72 @@ export function previewPageFor(source, item, ctx) {
   if (source?.kind === "place" && item.name) {
     content = placeContent(item, THEME);
   } else if (source?.kind === "type" && typeKey(item)) {
-    content = typeContent({ type: item, key: typeKey(item), title: typeTitle(item), data: typePageData(config, item) }, THEME);
+    const key = typeKey(item);
+    content = {
+      ...typeContent({ type: item, key, title: typeTitle(item), data: typePageData(config, item) }, THEME),
+      ...registrationFor((ctx.calendar ?? []).filter((ev) => ev.type === key)),
+    };
   } else if (source?.kind === "event" || source?.kind === "type-defaults") {
     // Defaults have no page of their own: show a sample event of the group.
     const type = config["event-types"]?.list?.find((t) => t.id === source.typeId);
     const raw = source.kind === "event" ? item : { type: source.typeId, title: typeTitle(type) };
     const ev = builtEvent(config, raw);
-    if (ev) content = eventContent(ev, THEME);
+    if (ev) content = { ...eventContent(ev, THEME), ...registrationFor([ev]) };
   }
   return content ? { ...content, slug: slugify(content.title ?? ""), home: false } : item;
+}
+
+// The menu the next build would make from the unsaved config: { [lang]: items }.
+export function previewNav(ctx) {
+  const { config, calendar, THEME, NAMING, dictionary } = ctx;
+  const authored = buildConfigPages(config, NAMING).filter((p) => p.slug !== "404");
+  const taken = new Set(authored.map((p) => p.slug));
+  const pages = [...authored];
+  for (const place of config.info?.places ?? []) {
+    if (!place?.name || place.createPage === false || taken.has(slugify(place.name))) continue;
+    taken.add(slugify(place.name));
+    pages.push({ ...placeContent(place, THEME), slug: slugify(place.name), group: "templos" });
+  }
+  const plan = planEventPages({ config, calendar, takenSlugs: taken });
+  for (const entry of plan.typePages) pages.push({ ...typeContent(entry, THEME), slug: entry.slug, group: "eventos" });
+  for (const { ev, slug } of plan.eventPages) pages.push({ ...eventContent(ev, THEME), slug, group: "eventos" });
+
+  const tr = (text, lang) => translateValue(text, dictionary[lang] || {});
+  const original = (p) => config.pages?.filenameMode === "original" || p.filenameMode === "original";
+  const file = (p, lang) => NAMING.filename(original(p) ? p.slug : p.slug + ".md", p.title, lang);
+
+  const manual = config.nav ?? [];
+  if (manual.length) {
+    const raw = config.pages?.list ?? [];
+    const find = (link) =>
+      authored.find((p) => String(p.id ?? p.name) === String(link) || p.name === link) ??
+      (/^\d+$/.test(link) ? authored.find((p) => p.title === raw[link]?.title) : undefined);
+    const nav = {};
+    for (const lang of NAMING.TARGET_LANGS) {
+      nav[lang] = manual.flatMap((group) => {
+        const items = (group?.links ?? [])
+          .map(find)
+          .filter(Boolean)
+          .map((p) => ({ text: tr(p.title, lang), link: "/" + file(p, lang).replace(/index$/, "") }));
+        return items.length ? [{ text: navLabel(group.title, lang, dictionary), items }] : [];
+      });
+    }
+    return nav;
+  }
+
+  return buildAutoNav(
+    NAMING.TARGET_LANGS.flatMap((lang) =>
+      pages.map((p) => ({
+        path: file(p, lang) + ".md",
+        data: {
+          lang,
+          title: tr(p.title, lang),
+          home: p.home,
+          group: p.group,
+          sections: (p.sections ?? []).map((s) => ({ title: tr(s.title, lang) })),
+        },
+      })),
+    ),
+    dictionary,
+  );
 }

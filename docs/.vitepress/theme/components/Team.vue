@@ -1,14 +1,13 @@
 <script setup>
 import { computed } from "vue";
-import { useData } from "vitepress";
+import { useSite } from "../previewState.js";
 import Image from "./Image.vue";
 import Grid from "./Grid.vue";
 import { withDefaultTags } from "./../../utils.js";
 
 const props = defineProps({ block: { type: Object, required: true } });
 
-const { theme } = useData();
-const config = computed(() => theme.value.config || {});
+const { config } = useSite();
 
 // Data (collaborators) is decoupled from the layout: Grid handles carousel / 3d /
 // masonry / sizes. `wide` = 1 / 2 / 3 columns, the layout this section always had.

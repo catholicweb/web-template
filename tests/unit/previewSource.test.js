@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { previewConfig, previewCalendar, previewPageFor } from "../../docs/.vitepress/previewSource.js";
+import { previewConfig, previewCalendar, previewPageFor, previewNav } from "../../docs/.vitepress/previewSource.js";
 import { buildEvents } from "../../docs/.vitepress/calendar-core.js";
 import { eventContent, placeContent } from "../../docs/.vitepress/generatedPages.js";
+import { createNaming } from "../../docs/.vitepress/naming.js";
 
 const config = {
   info: { places: [{ id: "p1", name: "San Miguel", geo: "42.8, -1.6", sections: [{ type: "text", html: "Hola" }] }] },
@@ -51,5 +52,30 @@ describe("preview data", () => {
       { title: "Imported", dates: [], times: [], byday: [], locations: [] },
     ]);
     expect(calendar.map((ev) => ev.title).sort()).toEqual(["Imported", "New"]);
+  });
+});
+
+describe("previewNav", () => {
+  const navCtx = (extra = {}) => {
+    const cfg = { ...config, pages: { list: [{ id: "h", title: "Portada", sections: [] }, { id: "c", title: "Contacto", sections: [] }] }, ...extra };
+    return { config: cfg, calendar: buildEvents(cfg, new Date(0)), THEME: {}, NAMING: createNaming({ languages: ["Español:es"], dictionary: {} }), dictionary: {} };
+  };
+
+  it("lists new pages and places like the build does", () => {
+    const nav = previewNav(navCtx())["Español:es"];
+    expect(nav.map((i) => i.text)).toEqual(["Portada", "Contacto", "Parroquias"]);
+    expect(nav[2].items[0]).toMatchObject({ text: "San Miguel", link: "/san-miguel" });
+  });
+
+  it("follows a manual menu", () => {
+    const nav = previewNav(navCtx({ nav: [{ title: "Info", links: ["c"] }] }))["Español:es"];
+    expect(nav).toEqual([{ text: "Info", items: [{ text: "Contacto", link: "/contacto" }] }]);
+  });
+});
+
+describe("sign-up form", () => {
+  it("appears on the preview of an event that has it", () => {
+    const raw = { ...config.calendar.events.list[0], registration: true };
+    expect(previewPageFor({ kind: "event" }, raw, ctx).registration.events[0].id).toBe("e1");
   });
 });

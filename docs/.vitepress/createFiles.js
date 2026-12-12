@@ -10,14 +10,14 @@ import { getBibleReadings, getAudio } from "./gospel.js";
 import { printCSS, getFontCSS } from "./css.js";
 import { resolveTheme } from "./themeBuilder.js";
 import { fetchCalendar } from "./calendar.js";
-import { planEventPages, localizeEventLinks, eventPageSlug } from "./eventPages.js";
+import { planEventPages, localizeEventLinks } from "./eventPages.js";
 import { posterTexts } from "./posterLangs.js";
 import crypto from "crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { createContext, createResolveMedia, getConfigFrom, prepare, autocomplete, finalize, render, addMeta, bakeMedia as bakeMediaWith } from "./pageBuilder.js";
-import { placeContent, typeContent, eventContent } from "./generatedPages.js";
+import { placeContent, typeContent, eventContent, registrationFor } from "./generatedPages.js";
 import { isTemplatePage } from "./utils.js";
 import sharp from "sharp";
 
@@ -440,15 +440,6 @@ async function run() {
   const eventPlan = planEventPages({ config, calendar, takenSlugs: new Set(pages.map((p) => p.slug)) });
   ctx.eventPages = eventPlan; // eventCards (pageBuilder.autocomplete) reads the same plan
   const hasEventPages = !!(eventPlan.typePages.length || eventPlan.eventPages.length);
-  // Sign-up form data for a generated event / type page (read by theme/components/Register.vue).
-  // Only events with the `registration` switch take part; one without an editor id (e.g. imported
-  // from a calendar) is keyed by its page slug.
-  const registrationFor = (evs) => {
-    const list = evs
-      .filter((ev) => ev?.registration === true)
-      .map((ev) => ({ id: ev.id || eventPageSlug(ev), title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, place: ev.locations?.[0] ?? "", ...(ev.customFields?.length ? { fields: ev.customFields } : {}) }));
-    return list.length ? { registration: { events: list } } : {};
-  };
   if (hasEventPages) {
     for (const { type, key, title, slug, data } of eventPlan.typePages) {
       for (const ev of calendar) if (ev?.type === key) ev.link = "/" + slug + "/"; // surface for event cards / calendar

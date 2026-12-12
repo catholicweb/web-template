@@ -240,7 +240,7 @@ export async function buildDictionary() {
     // NOTE: read() returns a gray-matter object for non-JSON files, not a string,
     // so the source must be read as plain text for the regexes below to work.
     try {
-      const navSrc = fs.readFileSync("./docs/.vitepress/navBar.js", "utf8");
+      const navSrc = fs.readFileSync("./docs/.vitepress/navLabels.js", "utf8");
       const groupMatches = navSrc.match(/groupLabels\s*=\s*\{[^}]*\}/);
       if (groupMatches) {
         const labelMatches = groupMatches[0].match(/"([^"]+)"/g);

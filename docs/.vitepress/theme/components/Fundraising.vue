@@ -7,8 +7,9 @@ import { data } from "./../../blocks.data.js";
 import { donationMethods } from "./../../fundraising.js";
 import { fundraisingLabels } from "./../../fundraisingLabels.js";
 import { useData } from "vitepress";
-const { theme, page } = useData();
-const config = computed(() => theme.value.config || {});
+import { useSite } from "../previewState.js";
+const { page } = useData();
+const { config } = useSite();
 const props = defineProps({ block: { type: Object, required: true } });
 
 const lang = computed(() => page.value.frontmatter.lang);

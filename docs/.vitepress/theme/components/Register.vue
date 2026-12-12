@@ -8,6 +8,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { useData } from "vitepress";
 import { registrationLabels } from "../../registrationLabels.js";
+import { preview } from "../previewState.js";
 
 const { frontmatter, lang } = useData();
 const REG = __REGISTRATION__; // { endpoint, sitekey, site } (config.js)
@@ -233,6 +234,7 @@ const payload = () => ({
 
 async function submit() {
   if (status.value === "sending") return;
+  if (preview.value.config) return showError("Vista previa: el formulario no envía inscripciones.");
   if (mode.value === "new" && !selected.value) return showError(t.value.chooseEvent);
   status.value = "sending";
   message.value = "";
