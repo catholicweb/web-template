@@ -153,13 +153,15 @@
 </template>
 
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, inject } from "vue";
 import { useData } from "vitepress";
 const { theme } = useData();
 import { grid } from "./../../utils.js";
 const config = ref(theme.value.config || {});
-const navStyle = ref(theme.value?.config?.theme?.navStyle);
-const footerStyle = ref(theme.value?.config?.theme?.footerStyle || "auto");
+const previewTheme = inject("previewTheme", null); // unsaved theme (editor live preview)
+const siteTheme = computed(() => previewTheme?.value ?? theme.value?.config?.theme ?? {});
+const navStyle = computed(() => siteTheme.value.navStyle);
+const footerStyle = computed(() => siteTheme.value.footerStyle || "auto");
 
 const footerClass = computed( () => navStyle.value == '47herri' || (Array.isArray(navStyle.value) && !navStyle.value.includes('dark') )? '[&_*]:text-white bg-[#222831] pt-4' : 'bg-gray-100')
 
