@@ -17,7 +17,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { createContext, createResolveMedia, getConfigFrom, prepare, autocomplete, finalize, render, addMeta, bakeMedia as bakeMediaWith } from "./pageBuilder.js";
-import { generatedPage } from "./generatedPages.js";
+import { placeContent, typeContent, eventContent } from "./generatedPages.js";
 import { isTemplatePage } from "./utils.js";
 import sharp from "sharp";
 
@@ -427,19 +427,7 @@ async function run() {
     const slug = slugify(place.name);
     if (authoredSlugs.has(slug)) continue;
     pages.push(track({
-      ...generatedPage({
-        theme: ctx.THEME,
-        // By name on purpose: "Ermita de Doneztebe" events also show on "Doneztebe".
-        scope: { filter: `location:${place.name}&withinHorizon` },
-        text: place.description,
-        images: place.images,
-        sections: place.sections,
-        map: place,
-        name: place.name,
-      }),
-      // The header events are a plain list: no horizon term there.
-      eventScope: { filter: `location:${place.name}` },
-      title: place.name,
+      ...placeContent(place, ctx.THEME),
       slug,
       home: false,
       group: "templos",
@@ -466,18 +454,7 @@ async function run() {
       for (const ev of calendar) if (ev?.type === key) ev.link = "/" + slug + "/"; // surface for event cards / calendar
       // No filenameMode:"original": the URL follows the translated title in every language.
       const typePage = track({
-        ...generatedPage({
-          theme: ctx.THEME,
-          scope: { filter: `"type":"${key}"` },
-          text: data.html,
-          images: type?.defaults?.images,
-          sections: type?.sections,
-          overview: `"type":"${key}"`,
-          // `data` carries the default location of the type, if any
-          map: { name: data.name, geo: data.geo, address: data.address, focus: true },
-          name: title,
-        }),
-        title,
+        ...typeContent({ type, key, title, data }, ctx.THEME),
         slug,
         home: false,
         group: "eventos",
@@ -493,17 +470,7 @@ async function run() {
       ev.link = "/" + slug + "/"; // surface for event cards / calendar
       // The URL follows the translated title in every language, like a type page's.
       const eventPage = track({
-        ...generatedPage({
-          theme: ctx.THEME,
-          scope: { eventTitle: ev.title },
-          text: ev.notes?.[0],
-          images: ev.images,
-          // calendar-core already merged the type's default sections with the event's own
-          sections: ev.sections,
-          map: { name: ev.place?.name, geo: ev.place?.geo, address: ev.place?.address, focus: true },
-          name: ev.title,
-        }),
-        title: ev.title,
+        ...eventContent(ev, ctx.THEME),
         slug,
         home: false,
         group: "eventos",

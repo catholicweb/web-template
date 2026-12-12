@@ -42,3 +42,58 @@ export function generatedPage({ theme, scope, text, images, sections, overview, 
   }
   return { sections: out, eventScope: scope, ...(pics.length ? { image: pics[0] } : {}) };
 }
+
+// The content of one generated page, shared by the build (createFiles.js, which adds
+// slug / group / sign-up form / SEO) and the editor's live preview (previewSource.js).
+export function placeContent(place, theme) {
+  return {
+    ...generatedPage({
+      theme,
+      // By name on purpose: "Ermita de Doneztebe" events also show on "Doneztebe".
+      scope: { filter: `location:${place.name}&withinHorizon` },
+      text: place.description,
+      images: place.images,
+      sections: place.sections,
+      map: place,
+      name: place.name,
+    }),
+    // The header events are a plain list: no horizon term there.
+    eventScope: { filter: `location:${place.name}` },
+    title: place.name,
+  };
+}
+
+// `type`, `key`, `title`, `data`: one entry of planEventPages().typePages.
+export function typeContent({ type, key, title, data }, theme) {
+  return {
+    ...generatedPage({
+      theme,
+      scope: { filter: `"type":"${key}"` },
+      text: data.html,
+      images: type?.defaults?.images,
+      sections: type?.sections,
+      overview: `"type":"${key}"`,
+      // `data` carries the default location of the type, if any
+      map: { name: data.name, geo: data.geo, address: data.address, focus: true },
+      name: title,
+    }),
+    title,
+  };
+}
+
+// `ev`: an event as built by calendar-core (type defaults already merged in).
+export function eventContent(ev, theme) {
+  return {
+    ...generatedPage({
+      theme,
+      scope: { eventTitle: ev.title },
+      text: ev.notes?.[0],
+      images: ev.images,
+      // calendar-core already merged the type's default sections with the event's own
+      sections: ev.sections,
+      map: { name: ev.place?.name, geo: ev.place?.geo, address: ev.place?.address, focus: true },
+      name: ev.title,
+    }),
+    title: ev.title,
+  };
+}
