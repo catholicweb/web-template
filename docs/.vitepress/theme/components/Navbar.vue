@@ -16,7 +16,11 @@ const route = useRoute();
 // hero / event stage / backdrop show that page instead of the one the iframe loaded.
 const previewFrontmatter = inject("previewFrontmatter", null);
 const fm = computed(() => previewFrontmatter?.value || page.value.frontmatter || {});
-const cfg = computed(() => theme.value?.config || {});
+const previewTheme = inject("previewTheme", null); // unsaved theme (editor live preview)
+const cfg = computed(() => {
+  const config = theme.value?.config || {};
+  return previewTheme?.value ? { ...config, theme: previewTheme.value } : config;
+});
 const title = computed(() => cfg.value.info?.title || "");
 const accentHue = computed(() => cfg.value.theme?.accentHue);
 

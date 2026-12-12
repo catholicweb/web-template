@@ -32,7 +32,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, defineAsyncComponent, provide } from "vue";
+import { ref, shallowRef, computed, onMounted, defineAsyncComponent, provide } from "vue";
 import { useData, withBase } from "vitepress";
 import components from "./components";
 import { slugify, getSectionClasses } from "./../utils.js";
@@ -55,6 +55,9 @@ const previewSections = ref(null);
 // reads it (inject) so the hero follows the preview, not just the sections below it.
 const previewFrontmatter = ref(null);
 provide("previewFrontmatter", previewFrontmatter);
+// Unsaved theme from the Design tab: the Navbar and Footer prefer it over the published one.
+const previewTheme = shallowRef(null);
+provide("previewTheme", previewTheme);
 const sections = computed(() => {
   return previewSections.value || frontmatter.value.sections || null;
 });
@@ -104,8 +107,11 @@ async function buildPreviewContext(editorConfig) {
   const calendar = editorConfig
     ? calendarCore.sortEvents(calendarCore.buildEvents(editorConfig))
     : statics.calendar;
+  // The theme also drives content (header events, default hero image): use the unsaved one.
+  // `image` keeps the published fallback that fetch.js fills in.
+  const theme = previewTheme.value;
   return createContext({
-    config,
+    config: theme ? { ...config, theme: { ...theme, image: theme.image || config.theme?.image } } : config,
     calendar,
     videos: statics.videos,
     instagram: statics.instagram,
@@ -114,10 +120,12 @@ async function buildPreviewContext(editorConfig) {
 }
 
 let previewSeq = 0; // drop results of superseded (slow) previews
+let lastPageMessage = null; // re-rendered when the theme changes
 
 async function previewPage(message) {
   const my = ++previewSeq;
-  const page = message.pages;
+  lastPageMessage = message;
+  const page = structuredClone(message.pages); // the pipeline must not mutate what we may re-run
   try {
     const [ctx, pb] = await Promise.all([buildPreviewContext(message.config), import("../pageBuilder.js")]);
     const langs = ctx.NAMING.TARGET_LANGS;
@@ -151,7 +159,9 @@ onMounted(() => {
 
     try {
       if (event.data.theme) {
-        const css = generateThemeCSS(event.data.theme);
+        previewTheme.value = event.data.theme;
+        // The browser ignores Tailwind's `@theme`: expose those variables as plain :root ones.
+        const css = generateThemeCSS(event.data.theme).replace(/^@theme\s*\{/m, ":root {");
         const existing = document.querySelector('link[href*="style.css"]');
         if (existing) existing.remove();
         let style = document.getElementById('theme-preview');
@@ -161,6 +171,7 @@ onMounted(() => {
           document.head.appendChild(style);
         }
         style.textContent = css;
+        if (lastPageMessage) previewPage(lastPageMessage);
 
       } else if (event.data.pages) {
         previewPage(event.data);
