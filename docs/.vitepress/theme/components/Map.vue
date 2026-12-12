@@ -51,7 +51,7 @@ async function loadMap() {
   L = LeafletModule.default || LeafletModule;
 
   // Try load the geojson file (if any) — served per-site from the data host
-  fetch(`${__DATA_BASE__}/map.geojson`)
+  fetch(`${__DATA_BASE__}/map.geojson?v=1`)
     .then((response) => response.json()) // Convert the response to JSON
     .then((data) => {
       L.geoJSON(data).addTo(map);
