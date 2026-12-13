@@ -15,11 +15,14 @@ const props = defineProps({ block: { type: Object, required: true } });
 // --- Filters ---
 const searchQuery = ref("");
 const selectedFilter = ref(0);
+// "Todos" is added here; one typed by hand is dropped so it is not shown twice.
+const ALL_WORDS = new Set(["todos", "todas", "todo", "all"]);
+const filters = computed(() => (props.block.filters || []).filter((f) => f && !ALL_WORDS.has(String(f).trim().toLowerCase())));
 const filteredItems = computed(() => {
-	const needle = selectedFilter.value === 0 ? props.block.filters : [props.block.filters?.[selectedFilter.value]];
+	const word = filters.value[selectedFilter.value - 1]?.toLowerCase(); // 0 = "Todos"
 	return (props.block.elements || []).filter((item) => {
 		const haystack = JSON.stringify(item).toLowerCase();
-		const matchesfilter = !props.block?.filters?.length || searchQuery.value || needle?.some((word) => haystack.includes(word?.toLowerCase()));
+		const matchesfilter = !word || searchQuery.value || haystack.includes(word);
 		const matchesSearch = !searchQuery.value || haystack.includes(searchQuery.value.toLowerCase());
 		return matchesfilter && matchesSearch;
 	});
@@ -124,6 +127,7 @@ const randomTileClass = (index) => {
 function vtr(key, lang) {
 	const code = lang.split(":").toReversed()[0];
 	const dict = {
+		todos: { eu: "Denak", es: "Todos", ca: "Tots", en: "All", fr: "Tous", de: "Alle", it: "Tutti", pt: "Todos", ro: "Toate", ar: "الكل", bg: "всички" },
 		buscar: { eu: "Bilatu", es: "Buscar", ca: "Cercar", en: "Search", fr: "Rechercher", de: "Suchen", it: "Cercare", pt: "Buscar", ro: "Căuta", ar: "بحث", bg: "търсене" },
 		resultados: { eu: "emaitzak", es: "resultados", ca: "resultats", en: "results", fr: "résultats", de: "ergebnisse", it: "risultati", pt: "resultados", ro: "rezultate" },
 	};
@@ -131,9 +135,9 @@ function vtr(key, lang) {
 }
 </script>
 <template>
-	<div v-if="block.filters" class="webonly max-w-4xl mx-auto px-3 flex flex-wrap justify-center gap-0 my-4">
+	<div v-if="filters.length" class="webonly max-w-4xl mx-auto px-3 flex flex-wrap justify-center gap-0 my-4">
 		<button
-			v-for="(filter, index) in block.filters"
+			v-for="(filter, index) in [vtr('todos', $frontmatter.lang), ...filters]"
 			:key="index"
 			@click="
 				searchQuery = '';

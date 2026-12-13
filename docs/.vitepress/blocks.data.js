@@ -29,7 +29,7 @@ export default {
             // (else Infinity/NaN, which JSON.stringify collapses to null and breaks the progress bar).
             Object.assign(section, fundingSummary(section));
             fundraisings.push(section);
-          } else if (section._block === "map" && data.group == 'templos') {
+          } else if (section._block === "map" && !section.markers && data.group == 'templos') {
             // TODO: this should read from config, otherwise not generating a page per temple would leave the map empty.
             maps.push({
               lang: data.lang,

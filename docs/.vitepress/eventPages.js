@@ -75,6 +75,24 @@ export function applyEventFilter(obj, filter, now = new Date(), { soft = false }
     );
 }
 
+const WHEN_TERMS = { single: "!dates:empty&byday:empty", recurring: "!byday:empty" };
+
+// The filter of a calendar / overview section: the editor's `eventsToShow` (event type
+// ids), `excludeSelected` ("all but these"), `when` ("single" | "recurring") and
+// `nextMonth`, ANDed with the free-text `filter` when there is one. Without any of the
+// new fields it is exactly `filter`.
+export function sectionFilter(section = {}) {
+  const asked = asArray(section.eventsToShow).filter(Boolean);
+  const terms = asked.filter((t) => norm(t) !== HORIZON_TERM).map((t) => `"type":"${norm(t)}"`);
+  const horizon = section.nextMonth === true || asked.length > terms.length;
+  const extra = [WHEN_TERMS[section.when], horizon ? HORIZON_TERM : ""].filter(Boolean);
+  if (!terms.length && !extra.length) return section.filter;
+
+  const types = !terms.length ? [""] : section.excludeSelected ? [terms.map((t) => "!" + t).join("&")] : terms;
+  const base = section.filter ? String(section.filter).split("|") : [""];
+  return base.flatMap((b) => types.map((t) => [b, t, ...extra].filter(Boolean).join("&"))).join("|");
+}
+
 // Lowercased type id, the same key calendar-core uses for `event.type`.
 export const typeKey = (type) => norm(type?.id);
 
@@ -217,11 +235,16 @@ function typeCard(type, link) {
 // events starting more than EVENT_HORIZON_MONTHS away left out (of both parts). That
 // entry is a modifier, not a type: it narrows the selected types (or every event when no
 // type is selected). Type cards carry no dates and are always kept.
-export function eventCardsFor({ eventsToShow, calendar = [], config, plan, now = new Date() } = {}) {
+export function eventCardsFor({ eventsToShow, excludeSelected, when, nextMonth, calendar = [], config, plan, now = new Date() } = {}) {
   const asked = asArray(eventsToShow);
-  const horizon = asked.some((t) => norm(t) === HORIZON_TERM);
+  const horizon = nextMonth === true || asked.some((t) => norm(t) === HORIZON_TERM);
   const selected = asked.filter((t) => norm(t) !== HORIZON_TERM);
-  const inWindow = (ev) => !horizon || withinHorizon(ev, now);
+  const inWindow = (ev) => (!horizon || withinHorizon(ev, now)) && applyComplexFilter(ev, WHEN_TERMS[when]);
+  // "All but these": every other event, and nothing of the excluded types.
+  if (excludeSelected && selected.length) {
+    const excluded = new Set(selected.map(norm));
+    return calendar.filter((ev) => !excluded.has(norm(ev?.type)) && inWindow(ev));
+  }
   const legacy = calendar.filter((obj) => applyEventFilter(obj, selected.join("|") || "", now) && inWindow(obj));
   if (!selected.length) return legacy;
 

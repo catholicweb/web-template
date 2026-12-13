@@ -64,12 +64,12 @@ async function loadMap() {
 
   map = L.map(mapContainer.value, { fullscreenControl: true, zoomControl: !supportsTouch });
 
-  const latLngBounds = data.maps.map((m) => m.geo?.split(",").map((s) => Number(s.trim())));
-
-  var bounds = L.latLngBounds(latLngBounds);
+  const toLatLng = (m) => m.geo?.split(",").map((s) => Number(s.trim()));
+  const chosen = props.block.markers;
+  var bounds = L.latLngBounds((chosen ?? data.maps).map(toLatLng));
 
   // Event / event-type pages (`focus`) centre on their own place, which may have no place page.
-  if (props.block.focus) map.setView(props.block.geo.split(",").map(Number), 16);
+  if (props.block.focus || chosen?.length === 1) map.setView(props.block.geo.split(",").map(Number), 16);
   else map.fitBounds(bounds, { padding: [40, 40] });
 
   L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=cb1_2df3_1_08c8b82d39fd5531dad06748", { attribution: "Voyager", crossOrigin: "anonymous", maxZoom: 24 }).addTo(map);
@@ -94,8 +94,13 @@ function renderMarkers(lang) {
   });
 
   markersLayer.clearLayers();
-  data.maps
-    .filter((m) => m.lang === lang && m.geo)
+  // Places picked in the section are highlighted; those without a page are added.
+  const chosen = new Map((props.block.markers ?? []).map((m) => [m.name, m]));
+  const published = data.maps.filter((m) => m.lang === lang && m.geo);
+  const listed = new Set(published.map((m) => m.name));
+  const extra = [...chosen.values()].filter((m) => !listed.has(m.name)).map((m) => ({ ...m, title: m.name }));
+
+  [...published, ...extra]
     .forEach((m) => {
       const g = m.geo.split(",").map((s) => Number(s.trim()));
 
@@ -114,9 +119,9 @@ function renderMarkers(lang) {
       ${title}
     </h3>
     <div class="relative overflow-hidden">
-      <a href="${m.url}" class="block">
+      ${m.image ? `<a href="${m.url || "#"}" class="block">
         <img src="${m.image}" class="w-full aspect-video object-cover block" />
-      </a>
+      </a>` : `<div class="h-14"></div>`}
       
       <div class="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-3 bg-white px-3 py-2 rounded-full">
         <a href="${googleUrl}" target="_blank" rel="noopener">
@@ -131,7 +136,7 @@ function renderMarkers(lang) {
 
       const marker = L.marker(g, { icon: smallIcon }).bindPopup(html).addTo(markersLayer);
 
-      if (m.url == route.path) {
+      if (chosen.size ? chosen.has(m.name) : m.url == route.path) {
         marker._icon.classList.add("special");
       } else {
         marker._icon.classList.add("grayscale", "opacity-50");

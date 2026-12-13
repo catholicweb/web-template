@@ -10,7 +10,8 @@ import { translateObject } from "./translate-core.js";
 import { createNaming, getCode } from "./naming.js";
 import { getBibleReadings as rawGetBibleReadings, getAudio as rawGetAudio } from "./gospel.js";
 import { getEventFAQ } from "./faq.js";
-import { eventCardsFor, planEventPages, applyEventFilter, softHorizon, EVENT_HORIZON_MONTHS } from "./eventPages.js";
+import { hasCoordinates } from "./generatedPages.js";
+import { eventCardsFor, planEventPages, applyEventFilter, sectionFilter, softHorizon, EVENT_HORIZON_MONTHS } from "./eventPages.js";
 import { buildDay } from "./calendar-view.js";
 import { buildSummary } from "./summary.js";
 
@@ -292,6 +293,9 @@ async function completeSections(fm, ctx) {
       fm.sections[i].placeLinks = placeLinksFor(ctx, fm.lang);
       // Day of the build: what Calendar.vue renders (and hydrates) with, until the browser knows its own date.
       fm.sections[i].builtAt = buildDay();
+    } else if (fm.sections[i]._block == "map" && fm.sections[i].markers) {
+      const links = placeLinksFor(ctx, fm.lang);
+      fm.sections[i].markers = fm.sections[i].markers.map((m) => ({ ...m, url: links[m.name] || "" }));
     } else if (fm.sections[i]._block == "overview") {
       for (const item of fm.sections[i].items ?? []) await completeSections({ lang: fm.lang, sections: item.sections }, ctx);
     } else if (fm.sections[i]._block == "gospel") {
@@ -349,6 +353,21 @@ async function overviewItems(filter, pages, ctx) {
 }
 
 
+const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
+
+// Map section with `places` (ids, or names, of info.places): Map.vue centres on their
+// `markers`. The first one also stands for the section (address, SEO), replacing any
+// hand-typed coordinates. Without `places` the section is left as it was.
+export function selectPlaces(section, places = []) {
+  const markers = (Array.isArray(section.places) ? section.places : [])
+    .map((ref) => places.find((p) => p && (String(p.id) === String(ref) || p.name === ref)))
+    .filter((p) => p && hasCoordinates(p.geo))
+    .map((p) => ({ name: p.name, geo: p.geo, address: p.address || "", image: p.images?.[0] || p.image || "" }));
+  if (!markers.length) return;
+  const [{ name, geo, address, image }] = markers;
+  Object.assign(section, { markers, name, geo, address, image });
+}
+
 export async function autocomplete(fm, pages = [], ctx) {
   const { config, THEME, calendar } = ctx;
   const { getPreview, getAddress } = ctx.deps;
@@ -381,23 +400,25 @@ export async function autocomplete(fm, pages = [], ctx) {
       // The filter may include the opt-in `withinHorizon` term (see applyEventFilter). A calendar
       // does not drop the far events: it keeps them and sets `horizon` (months), so Calendar.vue
       // collapses them behind a "show more" button. `!withinHorizon` still filters.
+      fm.sections[i].filter = sectionFilter(fm.sections[i]);
       const soft = softHorizon(fm.sections[i].filter);
       const { eventTitle } = fm.sections[i]; // generated single-event pages
       fm.sections[i].events = calendar.filter((obj) => (eventTitle ? obj.title === eventTitle : applyEventFilter(obj, fm.sections[i].filter, new Date(), { soft })));
       if (soft) fm.sections[i].horizon = EVENT_HORIZON_MONTHS;
       if (!fm.sections[i].events?.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "overview") {
-      fm.sections[i].items = await overviewItems(fm.sections[i].filter, pages, ctx);
+      fm.sections[i].items = await overviewItems(sectionFilter(fm.sections[i]), pages, ctx);
       if (!fm.sections[i].items.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "eventCards") {
       // One card per event of the selected types (legacy), plus a card for every
       // other type/event that has its own page (see eventPages.js).
       const plan = ctx.eventPages ?? planEventPages({ config, calendar, takenSlugs: new Set(pages.map((p) => p.slug)) });
-      fm.sections[i].events = eventCardsFor({ eventsToShow: fm.sections[i].eventsToShow, calendar, config, plan });
+      fm.sections[i].events = eventCardsFor({ ...pick(fm.sections[i], ["eventsToShow", "excludeSelected", "when", "nextMonth"]), calendar, config, plan });
       // Masonry is the default layout, but any layout tag the user picked wins.
       fm.sections[i].tags = defaultTags(fm.sections[i].tags, ["visualCards", "masonry", "free-masonry"]);
       if (!fm.sections[i].events?.length) (fm.sections[i].tags ??= []).push("hidden");
     } else if (fm.sections[i]._block == "map") {
+      selectPlaces(fm.sections[i], config?.info?.places);
       const [latitude, longitude] = fm.sections[i].geo?.split(",").map((s) => Number(s.trim())) || [];
       if (!fm.sections[i].address) {
         const extra = await getAddress(latitude, longitude, fm.sections[i].name);
