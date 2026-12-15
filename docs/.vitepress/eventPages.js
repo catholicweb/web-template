@@ -235,7 +235,12 @@ function typeCard(type, link) {
 // events starting more than EVENT_HORIZON_MONTHS away left out (of both parts). That
 // entry is a modifier, not a type: it narrows the selected types (or every event when no
 // type is selected). Type cards carry no dates and are always kept.
-export function eventCardsFor({ eventsToShow, excludeSelected, when, nextMonth, calendar = [], config, plan, now = new Date() } = {}) {
+// Only cards that lead to a page are returned (an event with its own page, or one whose
+// type has a group page), unless `showWithoutPage` is true.
+export function eventCardsFor({ eventsToShow, excludeSelected, when, nextMonth, showWithoutPage, calendar = [], config, plan, now = new Date() } = {}) {
+  const p = plan ?? planEventPages({ config, calendar });
+  const hasPage = (ev) => !!ev?.link || p.eventLinks.has(ev) || p.typeLinks.has(norm(ev?.type));
+  const onlyWithPage = (cards) => (showWithoutPage ? cards : cards.filter(hasPage));
   const asked = asArray(eventsToShow);
   const horizon = nextMonth === true || asked.some((t) => norm(t) === HORIZON_TERM);
   const selected = asked.filter((t) => norm(t) !== HORIZON_TERM);
@@ -243,15 +248,14 @@ export function eventCardsFor({ eventsToShow, excludeSelected, when, nextMonth, 
   // "All but these": every other event, and nothing of the excluded types.
   if (excludeSelected && selected.length) {
     const excluded = new Set(selected.map(norm));
-    return calendar.filter((ev) => !excluded.has(norm(ev?.type)) && inWindow(ev));
+    return onlyWithPage(calendar.filter((ev) => !excluded.has(norm(ev?.type)) && inWindow(ev)));
   }
   const legacy = calendar.filter((obj) => applyEventFilter(obj, selected.join("|") || "", now) && inWindow(obj));
-  if (!selected.length) return legacy;
+  if (!selected.length) return onlyWithPage(legacy);
 
   const chosen = new Set(selected.map(norm));
   const seen = new Set(legacy);
   const cards = [...legacy];
-  const p = plan ?? planEventPages({ config, calendar });
   for (const type of eventTypesOf(config)) {
     const key = typeKey(type);
     if (chosen.has(key) || !(hasExplicitPageMode(type) || typeof type.createPage === "boolean")) continue;
@@ -262,5 +266,5 @@ export function eventCardsFor({ eventsToShow, excludeSelected, when, nextMonth, 
       cards.push({ ...ev, link: p.eventLinks.get(ev) });
     }
   }
-  return cards;
+  return onlyWithPage(cards);
 }
