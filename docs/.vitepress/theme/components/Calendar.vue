@@ -42,7 +42,7 @@ const expanded = reactive({});
 // paper) until their table is expanded. Today is a quiet dark-accent bold; weeks that are not
 // this week fade to gray.
 const farClass = (row, tableKey, show) => (row.far && !expanded[tableKey] ? show : "");
-const rowClass = (tableKey, row) => [(expanded[tableKey] ? row.index : row.stripe) % 2 ? "bg-gray-50" : "bg-white", farClass(row, tableKey, "hidden print:table-row")];
+const rowClass = (tableKey, row) => [(expanded[tableKey] ? row.index : row.stripe) % 2 ? "bg-gray-50" : "", farClass(row, tableKey, "hidden print:table-row")];
 function lineClass(tableKey, row, subKey, lineKey) {
   const status = row.lines[subKey][lineKey];
   const state = status.today ? "font-semibold text-accent-900 print:font-normal print:text-inherit" : status.muted ? "text-gray-500 print:text-inherit" : "";
@@ -126,7 +126,7 @@ function lineExtras(line, lang) {
           {{ formatDate(stripIndex(item.key), $frontmatter.lang) }}
         </h3>
         <!-- Collapsed with nothing left to show (every line is far away): only the title and the button stay -->
-        <div :class="views[item.key].visible || expanded[item.key] ? '' : 'hidden print:block'" class="overflow-x-auto bg-white">
+        <div :class="views[item.key].visible || expanded[item.key] ? '' : 'hidden print:block'" class="overflow-x-auto">
           <table class="min-w-full border-collapse [border-style:hidden]">
             <!-- Añadir cabezera a la tabla (solo si hay subfields)-->
             <thead v-if="stripIndex(getSubKeys(item.table)[0]) != ''" class="bg-gray-50 text-gray-600 uppercase tracking-wide">

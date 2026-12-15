@@ -413,7 +413,7 @@ export async function autocomplete(fm, pages = [], ctx) {
       // One card per event of the selected types (legacy), plus a card for every
       // other type/event that has its own page (see eventPages.js).
       const plan = ctx.eventPages ?? planEventPages({ config, calendar, takenSlugs: new Set(pages.map((p) => p.slug)) });
-      fm.sections[i].events = eventCardsFor({ ...pick(fm.sections[i], ["eventsToShow", "excludeSelected", "when", "nextMonth"]), calendar, config, plan });
+      fm.sections[i].events = eventCardsFor({ ...pick(fm.sections[i], ["eventsToShow", "excludeSelected", "when", "nextMonth", "showWithoutPage"]), calendar, config, plan });
       // Masonry is the default layout, but any layout tag the user picked wins.
       fm.sections[i].tags = defaultTags(fm.sections[i].tags, ["visualCards", "masonry", "free-masonry"]);
       if (!fm.sections[i].events?.length) (fm.sections[i].tags ??= []).push("hidden");
