@@ -37,7 +37,6 @@ import { useData, useRoute, withBase } from "vitepress";
 import components from "./components";
 import { slugify, getSectionClasses } from "./../utils.js";
 import NotFound from "./components/NotFound.vue";
-import { generateThemeCSS } from "../themeBuilder.js";
 import { preview } from "./previewState.js";
 
 const { page, frontmatter } = useData();
@@ -151,7 +150,7 @@ async function previewPage(message) {
 
 onMounted(() => {
   if (typeof window === 'undefined') return;
-  const handler = (event) => {
+  const handler = async (event) => {
     const isLocalhost = event.origin.includes("localhost");
     if (event.origin !== "https://editor.parroquia.app" && !(isDev && isLocalhost)) return;
     if (!event.data) return;
@@ -160,6 +159,7 @@ onMounted(() => {
       if (event.data.theme) {
         preview.value = { ...preview.value, theme: event.data.theme };
         // The browser ignores Tailwind's `@theme`: expose those variables as plain :root ones.
+        const { generateThemeCSS } = await import("../themeBuilder.js");
         const css = generateThemeCSS(event.data.theme).replace(/^@theme\s*\{/m, ":root {");
         const existing = document.querySelector('link[href*="style.css"]');
         if (existing) existing.remove();
