@@ -16,7 +16,10 @@ const gridBlock = computed(() =>
   withDefaultTags(
     {
       ...props.block,
-      elements: Object.entries(props.block.events || {}).map(([key, table]) => ({ key, table })),
+      // Tables with every line beyond the horizon are left out altogether.
+      elements: Object.entries(props.block.events || {})
+        .filter(([key]) => views.value[key].visible)
+        .map(([key, table]) => ({ key, table })),
     },
     ["medium"],
   ),
@@ -125,8 +128,7 @@ function lineExtras(line, lang) {
         <h3 :id="slugify(item.key)" class="text-xl text-left text-gray-800 mb-3 border-b-3 border-accent pb-1">
           {{ formatDate(stripIndex(item.key), $frontmatter.lang) }}
         </h3>
-        <!-- Collapsed with nothing left to show (every line is far away): only the title and the button stay -->
-        <div :class="views[item.key].visible || expanded[item.key] ? '' : 'hidden print:block'" class="overflow-x-auto bg-white">
+        <div class="overflow-x-auto bg-white">
           <table class="min-w-full border-collapse [border-style:hidden]">
             <!-- Añadir cabezera a la tabla (solo si hay subfields)-->
             <thead v-if="stripIndex(getSubKeys(item.table)[0]) != ''" class="bg-gray-50 text-gray-600 uppercase tracking-wide">
