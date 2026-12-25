@@ -8,7 +8,7 @@ import { ExpirationPlugin } from "workbox-expiration";
 // is available for precacheAndRoute above. The /sw import path is the
 // SW-specific entry point (see firebase docs).
 import { initializeApp } from "firebase/app";
-import { getMessaging, onBackgroundMessage, isSupported } from "firebase/messaging/sw";
+import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 
 // Remove precache entries from old service worker versions
 cleanupOutdatedCaches();
@@ -138,35 +138,33 @@ setCatchHandler(async ({ request }) => {
 /* ── FCM BACKGROUND MESSAGES ──────────────────────────────────────────────── */
 
 // Initialize Firebase only when config is provided (canary builds / dev
-// without env vars get __FIREBASE_CONFIG__ === {} → apiKey is undefined → skipped)
-// and only when the current browser/context actually supports Messaging
-// (isSupported() guards older Safari, some in-app webviews, etc. where
-// getMessaging() would otherwise throw during SW install).
+// without env vars get __FIREBASE_CONFIG__ === {} → apiKey is undefined → skipped).
+// This MUST run synchronously: getMessaging() adds the "push" listener, and a
+// service worker woken by a push only delivers it to listeners added during the
+// initial script evaluation. The try/catch covers browsers without Messaging.
 if (typeof __FIREBASE_CONFIG__ !== "undefined" && __FIREBASE_CONFIG__?.apiKey) {
-  isSupported()
-    .catch(() => false)
-    .then((supported) => {
-      if (!supported) return;
+  try {
+    initializeApp(__FIREBASE_CONFIG__);
+    const messaging = getMessaging();
+    onBackgroundMessage(messaging, async (payload) => {
+      // Let browser natively handle standard FCM notifications (notification payload)
+      if (payload.notification) return;
 
-      initializeApp(__FIREBASE_CONFIG__);
-      const messaging = getMessaging();
-      onBackgroundMessage(messaging, async (payload) => {
-        // Let browser natively handle standard FCM notifications (notification payload)
-        if (payload.notification) return;
+      const data = payload.data || {};
+      const title = data.title || "Nueva notificación";
 
-        const data = payload.data || {};
-        const title = data.title || "Nueva notificación";
-
-        let iconUrl = "/icon-192.png";
-        const options = {
-          body: data.body || "",
-          icon: iconUrl,
-          badge: iconUrl,
-          data: { url: data.url || "/" },
-        };
-        self.registration.showNotification(title, options);
-      });
+      let iconUrl = "/icon-192.png";
+      const options = {
+        body: data.body || "",
+        icon: iconUrl,
+        badge: iconUrl,
+        data: { url: data.url || "/" },
+      };
+      return self.registration.showNotification(title, options);
     });
+  } catch (err) {
+    console.warn("FCM unavailable in this service worker:", err);
+  }
 }
 
 /* ── NOTIFICATION CLICK HANDLERS ────────────────────────────────────────────── */
