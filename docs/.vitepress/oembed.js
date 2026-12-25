@@ -1,6 +1,7 @@
 // oembed-ultra.js
 import { read } from "./node_utils.js";
 import ogs from "open-graph-scraper";
+import { parseDocument, DomUtils } from "htmlparser2";
 
 function extractIframeSrc(html) {
   const match = html?.match(/<iframe[^>]+src=["']([^"']+)["']/i);
@@ -94,7 +95,11 @@ async function getOEmbed(url) {
     // Vimeo sizes its thumbnail to the requested width (default is tiny)
     if (/vimeo\.com$/.test(host)) params.set("width", "1280");
     const oembedUrl = `${known.api}?${params.toString()}`;
-    return fetchOembed(oembedUrl);
+    // Provider failed or sent no thumbnail: scrape the page instead
+    const data = await fetchOembed(oembedUrl).catch(() => null);
+    if (data?.image) return data;
+    const page = await openGraphScraper(url);
+    return data ? { ...data, image: page.image } : page;
   }
 
   return openGraphScraper(url);
@@ -114,6 +119,39 @@ function googleFavicon(targetUrl) {
   }
 }
 
+// First usable URL among the candidates, made absolute
+function firstUrl(candidates, baseUrl) {
+  for (const c of candidates) {
+    const raw = typeof c === "string" ? c : c?.url;
+    if (typeof raw !== "string" || !raw.trim() || raw.startsWith("data:")) continue;
+    try {
+      const url = new URL(raw.trim(), baseUrl).href;
+      if (/^https?:/.test(url)) return url;
+    } catch {}
+  }
+  return "";
+}
+
+// Last resort before the favicon: a content image from the page itself,
+// skipping logos, icons, tracking pixels and the like.
+const DECORATION = /logo|icon|avatar|sprite|spinner|loader|placeholder|pixel|banner-?cookie|emoji|badge|flag|\.svg|\.gif/i;
+
+function pickBodyImage(html, baseUrl) {
+  const dom = parseDocument(html || "");
+  const imagesIn = (nodes) => DomUtils.findAll((el) => el.name === "img", nodes);
+  const main = DomUtils.findAll((el) => el.name === "main" || el.name === "article", dom.children);
+
+  const usable = ({ attribs: a }) => {
+    const hints = [a.src, a["data-src"], a.class, a.id, a.alt].join(" ");
+    const tiny = [a.width, a.height].some((v) => parseInt(v, 10) < 200);
+    return !DECORATION.test(hints) && !tiny;
+  };
+
+  // Lazy-loaded images keep the real URL in data-src
+  const sources = [...imagesIn(main), ...imagesIn(dom.children)].filter(usable).map((el) => el.attribs["data-src"] || el.attribs.src);
+  return firstUrl(sources, baseUrl);
+}
+
 // First social/preview image the site itself declares, in order of trust:
 // og:image → twitter:image → JSON-LD → other metadata. No network, no scoring.
 function pickSocialImage(result, targetUrl) {
@@ -131,31 +169,28 @@ function pickSocialImage(result, targetUrl) {
     ...asArray(result.alImage),
   ];
 
-  for (const c of candidates) {
-    const raw = typeof c === "string" ? c : c?.url;
-    if (typeof raw !== "string" || !raw.trim() || raw.startsWith("data:")) continue;
-    try {
-      const url = new URL(raw.trim(), targetUrl).href;
-      if (/^https?:/.test(url)) return url;
-    } catch {}
-  }
-  return "";
+  return firstUrl(candidates, targetUrl);
 }
 
 export async function openGraphScraper(targetUrl) {
   try {
-    const { result } = await ogs({
+    const { result, html, response } = await ogs({
       url: targetUrl,
+      // Stop ogs from filling ogImage with arbitrary <img> tags (often the logo)
+      onlyGetOpenGraphInfo: ["image"],
       fetchOptions: { headers: { "user-agent": UA } },
     });
 
     const title = result.ogTitle || result.twitterTitle || result.ogSiteName || "";
 
+    // Relative image paths resolve against the URL after redirects
+    const baseUrl = response?.url || targetUrl;
+
     return {
       type: "link",
       src: result.ogUrl || targetUrl,
       title: cleanTitle(title),
-      image: pickSocialImage(result, targetUrl) || googleFavicon(targetUrl),
+      image: pickSocialImage(result, baseUrl) || pickBodyImage(html, baseUrl) || googleFavicon(targetUrl),
       aspect: 1.78,
     };
   } catch (error) {
