@@ -4,6 +4,7 @@ import { useSite } from "../previewState.js";
 import Image from "./Image.vue";
 import Grid from "./Grid.vue";
 import { withDefaultTags } from "./../../utils.js";
+import { asEmail } from "../../contacts.js";
 
 const props = defineProps({ block: { type: Object, required: true } });
 
@@ -13,7 +14,7 @@ const { config } = useSite();
 // masonry / sizes. `wide` = 1 / 2 / 3 columns, the layout this section always had.
 const gridBlock = computed(() => withDefaultTags({ ...props.block, elements: config.value.info?.collaborators || [] }, ["wide"]));
 
-const getEmail = (social) => social?.find((s) => /\S+@\S+\.\S+/.test(s)) || "";
+const getEmail = (values) => values?.map(asEmail).find(Boolean) || "";
 </script>
 
 <template>

@@ -10,7 +10,7 @@
           <h3 class="text-xl font-semibold mb-3">Contacto</h3>
           <div class="flex flex-col space-y-2 items-center">
             <template v-for="(collab, index) in config.info.collaborators">
-              <a v-if="collab.phonenumber" :href="`tel:+34${collab.phonenumber.replace(/\s/g, '')}`" class="flex items-center transition-colors">
+              <a v-if="collab.phonenumber" :href="telHref(collab.phonenumber)" class="flex items-center transition-colors">
                 <svg class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20">
                   <path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.548.773a11.037 11.037 0 006.105 6.105l.774-1.548a1 1 0 011.059-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" />
                 </svg>
@@ -50,7 +50,7 @@
                 </svg>
               </a>
 
-              <a v-else-if="getPhone([href])" aria-label="Call us" :href="'tel:+34'+getPhone([href]).replace(/\s/g, '')" class="inline-block hover:text-accent transition-colors">
+              <a v-else-if="getPhone([href])" aria-label="Call us" :href="telHref(getPhone([href]))" class="inline-block hover:text-accent transition-colors">
                 <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
                   <g stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path d="M15.05 5A5 5 0 0 1 19 8.95M15.05 1A9 9 0 0 1 23 8.94m-1 7.98v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></g></svg>
               </a>
@@ -121,7 +121,7 @@
         <div v-if="footerStyle === 'minimal'" class="flex-1 text-center mb-6">
           <div class="flex flex-col items-center space-y-1">
             <template v-if="firstContact">
-              <a v-if="firstContact.phonenumber" :href="`tel:+34${firstContact.phonenumber.replace(/\s/g, '')}`" class="hover:text-accent transition-colors">{{ firstContact.name || firstContact.phonenumber }}</a>
+              <a v-if="firstContact.phonenumber" :href="telHref(firstContact.phonenumber)" class="hover:text-accent transition-colors">{{ firstContact.name || firstContact.phonenumber }}</a>
               <a v-else-if="firstContact.email" :href="`mailto:${firstContact.email}`" class="hover:text-accent transition-colors">{{ firstContact.name || firstContact.email }}</a>
             </template>
           </div>
@@ -157,6 +157,7 @@ import { computed } from "vue";
 import { useSite } from "../previewState.js";
 const { config, nav } = useSite();
 import { grid } from "./../../utils.js";
+import { asPhone, asEmail, siteContacts, telHref } from "../../contacts.js";
 const siteTheme = computed(() => config.value.theme ?? {});
 const navStyle = computed(() => siteTheme.value.navStyle);
 const footerStyle = computed(() => siteTheme.value.footerStyle || "auto");
@@ -164,14 +165,16 @@ const footerStyle = computed(() => siteTheme.value.footerStyle || "auto");
 const footerClass = computed( () => navStyle.value == '47herri' || (Array.isArray(navStyle.value) && !navStyle.value.includes('dark') )? '[&_*]:text-white bg-[#222831] pt-4' : 'bg-gray-100')
 
 // Data presence checks
-const showContact = computed(() => config.value.info.collaborators?.some((c) => c.phonenumber || c.email));
+const showContact = computed(() => config.value.info.collaborators?.some((c) => c.phonenumber || getEmail(c.social)));
 const showSocial = computed(() => config.value.info.social?.length > 0);
 const showBank = computed(() => config.value.info.bank?.length > 0);
 const showDescription = computed(() => config.value.info.title || config.value.description);
 
 const firstContact = computed(() => {
-  if (!config.value.info.collaborators?.length) return null;
-  return config.value.info.collaborators.find((c) => c.phonenumber || c.email) || config.value.info.collaborators[0];
+  const { phone, email } = siteContacts(config.value);
+  if (!phone && !email) return null;
+  const owner = phone && config.value.info.collaborators?.find((c) => c.phonenumber === phone);
+  return { name: owner?.name, phonenumber: phone, email };
 });
 
 const sitemapLinks = computed(() => {
@@ -191,8 +194,8 @@ const sitemapLinks = computed(() => {
   return links;
 });
 
-const getPhone = (social) => social?.find((s) => /^\+?[\d\s().-]{6,}$/.test(s)) || "";
-const getEmail = (social) => social?.find((s) => /\S+@\S+\.\S+/.test(s)) || "";
+const getPhone = (values) => values?.map(asPhone).find(Boolean) || "";
+const getEmail = (values) => values?.map(asEmail).find(Boolean) || "";
 </script>
 <style>
 summary::-webkit-details-marker {

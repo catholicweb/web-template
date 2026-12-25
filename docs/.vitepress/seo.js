@@ -1,4 +1,5 @@
 import { read } from "./node_utils.js";
+import { siteContacts, siteLinks, intlPhone } from "./contacts.js";
 import { slugify, getCode } from "./utils.js";
 import { getEventFAQ } from "./faq.js";
 import { SITE_TZ } from "./calendar-view.js";
@@ -127,13 +128,13 @@ function getOrg(config, path) {
     "@type": "Organization",
     "@id": id,
     url: base + "/",
-    sameAs: config.info?.social,
+    sameAs: siteLinks(config),
     logo: base + "/icon-512.png" + (versions["icon-512.png"] ? "?v=" + versions["icon-512.png"] : ""),
     name: config.info?.title,
     description: config.info?.description,
     image: mediaUrl(base, config.theme?.image),
-    telephone: config.info?.collaborators?.[0]?.phone,
-    email: config.info?.collaborators?.[0]?.email,
+    telephone: intlPhone(siteContacts(config).phone) || undefined,
+    email: siteContacts(config).email || undefined,
     address: {
       "@type": "PostalAddress",
       postalCode: config.zip,
@@ -222,8 +223,8 @@ function placePageNode(place, fm, config, url, description) {
     geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
     hasMap: geo ? mapLinks(geo) : undefined,
     image: mediaUrl(base, place.image || fm.image),
-    telephone: config.info?.collaborators?.[0]?.phone,
-    email: config.info?.collaborators?.[0]?.email,
+    telephone: intlPhone(siteContacts(config).phone) || undefined,
+    email: siteContacts(config).email || undefined,
     publicAccess: true,
   };
 }
@@ -254,8 +255,8 @@ function getLocations(data, config, path) {
         geo: { "@type": "GeoCoordinates", ...geo },
         hasMap: [section.google, section.osm].filter(Boolean),
         image: mediaUrl(baseUrl, section.image || data.image || config.info?.image),
-        telephone: config.info?.collaborators?.[0]?.phone,
-        email: config.info?.collaborators?.[0]?.email,
+        telephone: intlPhone(siteContacts(config).phone) || undefined,
+        email: siteContacts(config).email || undefined,
         url: getID(baseUrl, path, section.name),
       });
     }
