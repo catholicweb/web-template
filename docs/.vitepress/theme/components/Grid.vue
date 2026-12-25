@@ -178,7 +178,7 @@ function vtr(key, lang) {
 	<template v-else-if="block?.tags?.includes('3d')">
 		<!-- 3D Carousel Container -->
 		<div class="flex flex-col items-center justify-center px-4 overflow-hidden">
-			<div class="perspective-1000 relative w-full max-w-4xl flex items-center justify-center my-20">
+			<div class="perspective-1000 relative w-full max-w-4xl flex items-center justify-center my-8">
 				<!-- Cards -->
 				<div class="grid w-full" @touchstart.passive="onStart" @touchend.passive="onEnd" @mousedown.passive="onStart" @mouseup.passive="onEnd">
 					<div v-for="(item, index) in filteredItems" :key="index" class="col-start-1 row-start-1 self-center justify-self-center transition-all duration-700 ease-out cursor-pointer" :class="getCardClass(index)" @click="activeIndex = index" style="width: 16rem;">
@@ -199,7 +199,7 @@ function vtr(key, lang) {
 					</svg>
 				</button>
 			</div>
-			<div class="flex gap-2 mt-4 ml-4">
+			<div class="flex gap-2 mt-4 mb-8 ml-4">
 				<button v-for="(_, index) in filteredItems" :key="index" @click="activeIndex = index" :aria-label="'Go to item ' + index" class="w-4 h-4 rounded-full transition-colors" :class="activeIndex === index ? 'bg-accent' : 'bg-gray-500'" />
 			</div>
 		</div>
