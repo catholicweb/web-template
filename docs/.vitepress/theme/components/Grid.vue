@@ -178,10 +178,10 @@ function vtr(key, lang) {
 	<template v-else-if="block?.tags?.includes('3d')">
 		<!-- 3D Carousel Container -->
 		<div class="flex flex-col items-center justify-center px-4 overflow-hidden">
-			<div class="perspective-1000 relative w-full max-w-4xl h-[400px] flex items-center justify-center my-20">
+			<div class="perspective-1000 relative w-full max-w-4xl flex items-center justify-center my-20">
 				<!-- Cards -->
-				<div class="relative w-full" @touchstart.passive="onStart" @touchend.passive="onEnd" @mousedown.passive="onStart" @mouseup.passive="onEnd">
-					<div v-for="(item, index) in filteredItems" :key="index" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 transition-all duration-700 ease-out cursor-pointer" :class="getCardClass(index)" @click="activeIndex = index" style="width: 16rem;">
+				<div class="grid w-full" @touchstart.passive="onStart" @touchend.passive="onEnd" @mousedown.passive="onStart" @mouseup.passive="onEnd">
+					<div v-for="(item, index) in filteredItems" :key="index" class="col-start-1 row-start-1 self-center justify-self-center transition-all duration-700 ease-out cursor-pointer" :class="getCardClass(index)" @click="activeIndex = index" style="width: 16rem;">
 						<slot :item="item" :index="index" :activeIndex="activeIndex"></slot>
 					</div>
 				</div>
@@ -231,7 +231,6 @@ function vtr(key, lang) {
 .card-next-2,
 .card-hidden-left,
 .card-hidden-right {
-	position: absolute;
 	will-change: transform, opacity;
 }
 
