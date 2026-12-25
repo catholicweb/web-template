@@ -151,16 +151,19 @@ async function setupNotifications(alreadyGranted = false) {
     // subscribe tokens to topics itself (web SDK limitation). See
     // firebase/firebase-js-sdk#5289.
     // Avoid hitting the endpoint on every load when the token hasn't changed.
-    const cachedToken = typeof window !== "undefined" ? localStorage.getItem("fcm_token") : null;
+    const cachedToken = typeof window !== "undefined" ? localStorage.getItem("fcm_token_v2") : null;
     console.log("[FCM] compare cached vs token — cached:", cachedToken ? "yes" : "no", "same?", cachedToken === token);
     if (cachedToken !== token) {
       console.log("[FCM] posting to endpoint");
-      await fetch(__FCM_TOKEN_ENDPOINT__, {
+      const res = await fetch(__FCM_TOKEN_ENDPOINT__, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, site: __FCM_TOPIC__ }),
       });
-      if (typeof window !== "undefined") localStorage.setItem("fcm_token", token);
+      // Only cache on success, so a failed subscription is retried on the next load.
+      if (!res.ok) throw new Error(`topic subscription failed (${res.status})`);
+      // New key: browsers that cached "fcm_token" after a failed request subscribe again.
+      localStorage.setItem("fcm_token_v2", token);
       console.log("[FCM] endpoint posted + saved");
     }
 
