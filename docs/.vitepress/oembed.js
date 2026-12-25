@@ -99,7 +99,7 @@ async function getOEmbed(url) {
     const data = await fetchOembed(oembedUrl).catch(() => null);
     if (data?.image) return data;
     const page = await openGraphScraper(url);
-    return data ? { ...data, image: page.image } : page;
+    return data ? { ...data, image: page.image, logo: page.logo } : page;
   }
 
   return openGraphScraper(url);
@@ -130,6 +130,31 @@ function firstUrl(candidates, baseUrl) {
     } catch {}
   }
   return "";
+}
+
+// The site's own high resolution icon (apple-touch-icon, Windows tile, large favicon)
+function pickSiteLogo(html, baseUrl) {
+  const dom = parseDocument(html || "");
+  const icons = DomUtils.findAll((el) => el.name === "link" || el.name === "meta", dom.children).flatMap(({ attribs: a }) => {
+    const rel = a.rel?.toLowerCase() || "";
+    const url = /(^|\s)(icon|apple-touch-icon)(\s|-|$)/.test(rel) ? a.href : a.name?.toLowerCase() === "msapplication-tileimage" ? a.content : "";
+    // Size from `sizes` or the file name; an apple-touch-icon is 180px by default
+    const size = parseInt(a.sizes || url?.match(/(\d+)x\d+\.\w+$/)?.[1] || (rel.startsWith("apple") ? 180 : 0), 10);
+    return url && size >= 180 ? [{ url, size }] : [];
+  });
+  return firstUrl(icons.sort((a, b) => b.size - a.size), baseUrl);
+}
+
+// Homepages are best represented by their logo, inner pages by a content image
+function pickImage(result, html, baseUrl, targetUrl) {
+  const social = pickSocialImage(result, baseUrl);
+  if (social) return { image: social };
+  const logo = pickSiteLogo(html, baseUrl);
+  const isHome = new URL(baseUrl).pathname === "/";
+  const image = (isHome && logo) || pickBodyImage(html, baseUrl);
+  if (image && image !== logo) return { image };
+  // `logo` tells the card to show the whole image instead of cropping it
+  return { image: logo || googleFavicon(targetUrl), logo: true };
 }
 
 // Last resort before the favicon: a content image from the page itself,
@@ -190,7 +215,7 @@ export async function openGraphScraper(targetUrl) {
       type: "link",
       src: result.ogUrl || targetUrl,
       title: cleanTitle(title),
-      image: pickSocialImage(result, baseUrl) || pickBodyImage(html, baseUrl) || googleFavicon(targetUrl),
+      ...pickImage(result, html, baseUrl, targetUrl),
       aspect: 1.78,
     };
   } catch (error) {
