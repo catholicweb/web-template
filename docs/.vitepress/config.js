@@ -24,10 +24,17 @@ const ACCENT = Number.isFinite(hue)
   ? oklchToHex(0.64, 0.2 * resolveTheme(config.theme).accentChroma, hue) // chroma follows theme.accentChroma / vibe
   : config.theme?.accentColor || "#ffffff"; // legacy fallback
 
+// themeConfig is serialized into every page, so only pass the keys the browser reads
+// (the full config also carries all pages and events).
+const { info, theme, languages: siteLanguages, description, collaborators } = config;
+const clientConfig = { info, theme, languages: siteLanguages, description, collaborators };
+
 export default defineConfig(async () => {
   const { preloads } = await getFontCSS(config.theme ?? {});
   return {
     head: [
+      // Images come from the data host: open the connection early (CORS, like the <img> tags).
+      ["link", { rel: "preconnect", href: new URL(DATA_BASE).origin, crossorigin: "" }],
       // css preloads (fonts)
       ...preloads,
       // Manifest and icons
@@ -48,7 +55,7 @@ export default defineConfig(async () => {
     description: config.info?.description,
     themeConfig: {
       nav: await generateNav(config),
-      config: config,
+      config: clientConfig,
     },
     sitemap: {
       hostname: config.dev?.siteurl,
@@ -117,6 +124,9 @@ export default defineConfig(async () => {
           injectManifest: {
             // Precache built JS/CSS/HTML and common static assets
             globPatterns: ["**/*.{js,css,png,svg,ico,woff2,woff}","**/404.html"],
+            // Don't download every theme's font and unused logos on first visit.
+            // Fonts in use are still cached at runtime (sw.js, /assets/ route).
+            globIgnores: ["**/node_modules/**/*", "**/*.woff2", "**/fcbh-logo-*.png"],
           },
         }),
       ],

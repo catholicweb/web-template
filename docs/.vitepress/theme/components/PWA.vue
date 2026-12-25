@@ -24,8 +24,6 @@ import { useData } from "vitepress";
 import { useRegisterSW } from "virtual:pwa-register/vue";
 import versions from "../../../public/icon-versions.json";
 const v = (f) => versions[f] ? `?v=${versions[f]}` : "";
-import { initializeApp, getApp } from "firebase/app";
-import { getMessaging, getToken, onMessage } from "firebase/messaging";
 
 const { theme } = useData();
 // Default to false so it doesn't flicker on already-installed apps
@@ -117,6 +115,10 @@ async function setupNotifications(alreadyGranted = false) {
       return;
     }
     state.value.showBell = false;
+
+    // Loaded only once permission is granted, so most visitors never download Firebase.
+    // Keep this after requestPermission(): iOS needs that call inside the user gesture.
+    const [{ initializeApp, getApp }, { getMessaging, getToken, onMessage }] = await Promise.all([import("firebase/app"), import("firebase/messaging")]);
 
     let app;
     try {
