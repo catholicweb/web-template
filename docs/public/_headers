@@ -15,3 +15,8 @@ https://:version.:project.pages.dev/*
 
 /calendar.ics
   Content-Type: text/calendar; charset=utf-8
+
+# Read by the editor (another origin) to compare with its live data.
+/misas-check.json
+  Access-Control-Allow-Origin: *
+  X-Robots-Tag: noindex

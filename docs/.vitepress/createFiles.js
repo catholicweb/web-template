@@ -10,6 +10,7 @@ import { getBibleReadings, getAudio } from "./gospel.js";
 import { printCSS, getFontCSS } from "./css.js";
 import { resolveTheme } from "./themeBuilder.js";
 import { fetchCalendar } from "./calendar.js";
+import { writeMisasCheck } from "./misasCheck.js";
 import { planEventPages, localizeEventLinks } from "./eventPages.js";
 import { posterTexts } from "./posterLangs.js";
 import crypto from "crypto";
@@ -377,6 +378,7 @@ async function run() {
   await getFontCSS(THEME);
   await printCSS();
   const calendar = await fetchCalendar();
+  await writeMisasCheck(config, calendar);
   await generateIcons();
   const videos = await fetchVideos();
   const instagram = await fetchInstagram();
