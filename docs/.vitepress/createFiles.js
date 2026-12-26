@@ -12,6 +12,7 @@ import { resolveTheme } from "./themeBuilder.js";
 import { fetchCalendar } from "./calendar.js";
 import { planEventPages, localizeEventLinks } from "./eventPages.js";
 import { posterTexts } from "./posterLangs.js";
+import { siteContacts } from "./contacts.js";
 import crypto from "crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -262,14 +263,9 @@ async function generateLegalPage(bctx) {
 
   const address = (config.info?.places?.find( p => !!p.address) || {} ).address || ''
 
-  const collaborators = ( config.info?.collaborators ?? [])
-    .flatMap((c) => [...(c.social ?? []), c.phonenumber])
-    .filter(Boolean)
+  const { phone, email } = siteContacts(config)
 
-  const contact = (config.info?.social ?? []).concat(collaborators)
 
-  console.log(contact)
-  const findContact = (re) => contact.find((s) => re.test(s)) || "";
 
 
   
@@ -278,8 +274,8 @@ async function generateLegalPage(bctx) {
     NOMBRE_PARROQUIA: config.info?.title || "",
     ADDRESS: address,
     DIOCESIS: `Diócesis de ${address?.split(',').toReversed()[0] || ''}`,
-    TELEFONO: findContact(/^\+?[\d\s().-]{6,}$/),
-    EMAIL_CONTACTO: findContact(/\S+@\S+\.\S+/),
+    TELEFONO: phone,
+    EMAIL_CONTACTO: email,
     CIF_PARROQUIA: config.info.cif || '',
     UBICACION_SERVIDOR: "la Unión Europea (Cloudflare)",
     FECHA_ACTUALIZACION: new Date().toLocaleDateString("es-ES", {

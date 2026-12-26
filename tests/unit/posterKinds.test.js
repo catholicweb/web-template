@@ -14,8 +14,8 @@ const config = {
 };
 
 describe("contacts and networks", () => {
-  it("takes phones from collaborators and e-mails from their social entries", () => {
-    expect(contactsOf(config)).toEqual({ contacts: [{ name: "P. Miguel", phone: "600 123 456" }], emails: ["miguel@betelu.org"] });
+  it("takes phones and e-mails from the general list first, then the collaborators", () => {
+    expect(contactsOf(config)).toEqual({ contacts: [{ name: "", phone: "+34 948 123 456" }, { name: "P. Miguel", phone: "600 123 456" }], emails: ["info@betelu.org", "miguel@betelu.org"] });
   });
   it("lists networks as short addresses, without e-mails or phones", () => {
     expect(socialOf(config)).toEqual(["instagram.com/parroquiabetelu", "youtube.com/@betelu"]);
@@ -65,7 +65,7 @@ describe("buildSectionModel", () => {
   it("titles the poster with the section and links the QR to it", () => {
     expect(m()).toMatchObject({ kind: "section", title: "Horario de misas", anchor: "horario-de-misas", pageUrl: "https://s.es/", siteName: "Parroquia de Betelu", hue: 200, second: null });
     expect(m().social).toEqual(["instagram.com/parroquiabetelu", "youtube.com/@betelu"]);
-    expect(m().emails).toEqual(["miguel@betelu.org"]);
+    expect(m().emails).toEqual(["info@betelu.org", "miguel@betelu.org"]);
   });
   it("offers the pictures of the page and the site, the temple's first", () => {
     expect(m().images).toEqual(["/page.jpg", "/hero.jpg", "/site.jpg"]);

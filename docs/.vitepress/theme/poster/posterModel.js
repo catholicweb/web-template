@@ -4,6 +4,7 @@
 import { getCode, slugify } from "../../utils.js";
 import { posterLabels } from "./posterLabels.js";
 import { qrSvgData } from "./qr.js";
+import { asPhone, asEmail } from "../../contacts.js";
 
 const WEEKDAYS = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 0 };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -196,11 +197,15 @@ const hueOf = (config) => (Number.isFinite(Number(config?.theme?.accentHue)) ? N
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_ONLY = /^\+?[\d\s().-]{6,}$/;
 
-/** Phones (collaborators' `phonenumber`) and e-mails (their `social` entries) of the site. */
+/** Phones and e-mails of the site: the general list first, then the collaborators'. */
 export function contactsOf(config) {
   const collaborators = config?.info?.collaborators ?? [];
-  const contacts = collaborators.filter((c) => c?.phonenumber).map((c) => ({ name: c.name || "", phone: String(c.phonenumber) }));
-  const emails = [...new Set(collaborators.flatMap((c) => c?.social ?? []).filter((v) => EMAIL.test(String(v).trim())).map((v) => String(v).trim()))];
+  const general = config?.info?.social ?? [];
+  const contacts = [
+    ...general.map(asPhone).filter(Boolean).map((phone) => ({ name: "", phone })),
+    ...collaborators.filter((c) => c?.phonenumber).map((c) => ({ name: c.name || "", phone: String(c.phonenumber) })),
+  ];
+  const emails = [...new Set([...general, ...collaborators.flatMap((c) => c?.social ?? [])].map(asEmail).filter(Boolean))];
   return { contacts, emails };
 }
 
