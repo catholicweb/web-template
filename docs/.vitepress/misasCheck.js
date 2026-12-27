@@ -1,16 +1,12 @@
-// Identifies the site's places on misas.org and publishes what it found in misas-check.json:
-// for one ordinary week, the misas.org times next to the site's own. Nothing is compared
-// here, so the editor and the monthly email can each diff against the data they trust.
-//
-// Two misas.org endpoints (server side, so no CORS proxy is needed): parishsearch lists the
-// churches around a point, with or without Mass times; parishbyuri gives one church's whole
-// timetable by season, plus its contact details.
+// Reads the misas.org timetable of the places that have a misasUri (set in the editor; nothing
+// is identified here) and publishes misas-check.json: for one ordinary week, the misas.org
+// times next to the site's own. Nothing is compared here, so the editor and the monthly email
+// can each diff against the data they trust.
 import fs from "fs";
 
 const API = "https://misas.org/api";
 const OUT = "./docs/public/misas-check.json";
 const DAY = 86400000;
-const SEARCH_M = 25000; // results come nearest first, 20 a page
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 // Fixed holidays (MM-DD) whose timetables differ from an ordinary week.
 const HOLIDAYS = ["03-19", "07-25", "08-15", "10-12", "11-01", "12-03", "12-06", "12-08"];
@@ -51,35 +47,6 @@ export function ordinaryWeek(now = new Date()) {
   }
 }
 
-function position(value) {
-  const [lat, lon] = String(value ?? "").split(",").map((s) => parseFloat(s));
-  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
-}
-
-export function meters(a, b) {
-  const rad = Math.PI / 180;
-  const x = (b.lon - a.lon) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
-  const y = (b.lat - a.lat) * rad;
-  return Math.hypot(x, y) * 6371000;
-}
-
-const GENERIC = new Set(["iglesia", "parroquia", "eliza", "parrokia", "ermita", "capilla", "san", "santa", "santo", "nuestra", "senora", "del", "las", "los"]);
-const words = (s) => fold(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !GENERIC.has(w));
-
-/** The misas.org parish of a place, or null when there is none or several could be it. */
-export function matchParish(place, parishes) {
-  const saved = place.misasId && parishes.find((p) => String(p.id) === String(place.misasId));
-  if (saved) return saved;
-  const near = parishes
-    .map((p) => ({ p, d: meters(place.pos, { lat: Number(p.lat), lon: Number(p.long) }) }))
-    .filter((x) => x.d <= 200);
-  const close = near.filter((x) => x.d <= 50);
-  if (close.length === 1) return close[0].p;
-  const mine = words(place.name);
-  const named = near.filter((x) => words(x.p.name).some((w) => mine.includes(w)));
-  return named.length === 1 ? named[0].p : null;
-}
-
 /** Whether an event of buildEvents/fetchCalendar happens on `date` (YYYY-MM-DD). */
 export function occursOn(ev, date) {
   if (list(ev.exceptions).filter(Boolean).map(toISO).includes(date)) return false;
@@ -98,13 +65,6 @@ async function getJSON(fetchFn, url) {
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`misas.org ${res.status}`);
   return res.json();
-}
-
-async function nearby(fetchFn, { lat, lon }) {
-  const pos = `[${lon},${lat},${SEARCH_M}]`;
-  const data = await getJSON(fetchFn, `${API}/parishsearch?sortbypos=${pos}&country=es&pos=${pos}`);
-  if (!Array.isArray(data?.pars)) throw new Error("misas.org: unexpected answer");
-  return data.pars;
 }
 
 /** The Masses of the season a date falls in (periods run from month/day to month/day). */
@@ -128,44 +88,23 @@ export function misasTimes(parish, date) {
   return unique(seasonMasses(parish, date).filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => m.time));
 }
 
-/** Contact details of a parish, as a list like the site's own `social`. */
-export function parishContacts(parish) {
-  return ["telephone", "email", "web", "facebook", "youtube", "instagram", "twitter"].map((k) => String(parish?.[k] ?? "").trim()).filter(Boolean);
-}
-
 const unique = (times) => [...new Set(times.map(normTime).filter(Boolean))].sort();
-
-async function findParish(fetchFn, place) {
-  let uri = place.misasUri;
-  if (!uri) uri = matchParish(place, await nearby(fetchFn, place.pos))?.uri;
-  return uri ? getJSON(fetchFn, `${API}/parishbyuri/${encodeURIComponent(uri)}`) : null;
-}
 
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
 export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch } = {}) {
   const massType = list(config?.["event-types"]?.list).find((t) => fold(t?.id) === "mass");
-  // Imported calendars may not name their place as the site does: identify, but do not compare.
-  const imported = list(massType?.calendar).some(Boolean);
-  const masses = imported ? [] : list(events).filter((e) => e?.type === "mass");
-
-  const places = list(config?.info?.places)
-    .map((p) => ({ ...p, pos: position(p?.geo) }))
-    .filter((p) => p.pos || p.misasUri);
-  if (!places.length) return null;
+  // Imported calendars may not name their place as the site does: comparing would give false alarms.
+  if (list(massType?.calendar).some(Boolean)) return null;
+  const masses = list(events).filter((e) => e?.type === "mass");
 
   const week = ordinaryWeek(now);
-  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], identified: [], unmatched: [] };
-  for (const place of places) {
+  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
+  for (const place of list(config?.info?.places)) {
     const mine = masses.filter((e) => list(e.locations).some((l) => fold(l) === fold(place.name)));
-    const parish = await findParish(fetchFn, place);
+    if (!mine.length) continue;
+    const parish = place.misasUri ? await getJSON(fetchFn, `${API}/parishbyuri/${encodeURIComponent(place.misasUri)}`) : null;
     if (!parish) {
-      if (mine.length) result.unmatched.push(place.name);
-      continue;
-    }
-    const found = { id: place.id, name: place.name, misasUri: parish.uri, social: parishContacts(parish) };
-    // Without Masses of its own (a hall next to a church, say) there is nothing to compare.
-    if (!mine.length) {
-      result.identified.push(found);
+      result.unmatched.push(place.name);
       continue;
     }
     const misas = {};
@@ -174,9 +113,9 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
       misas[date] = misasTimes(parish, date);
       web[date] = unique(mine.filter((e) => occursOn(e, date)).flatMap((e) => list(e.times)));
     }
-    result.places.push({ ...found, address: place.address || "", misas, web });
+    result.places.push({ id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas, web });
   }
-  return result;
+  return result.places.length || result.unmatched.length ? result : null;
 }
 
 /** Build step: never fails the build. */
