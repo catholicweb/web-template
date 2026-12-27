@@ -1,17 +1,16 @@
-// Reads misas.org for the site's places at build time and publishes what it found in
-// misas-check.json: the misas.org times of one ordinary week, next to the site's own times
-// for that week. Nothing is compared here, so the editor and the monthly email can each
-// diff against the data they trust.
+// Identifies the site's places on misas.org and publishes what it found in misas-check.json:
+// for one ordinary week, the misas.org times next to the site's own. Nothing is compared
+// here, so the editor and the monthly email can each diff against the data they trust.
 //
-// misas.org is read through the same quick-find proxy the editor uses: for a date it returns
-// the parishes around a point with the Masses held that day.
+// Two misas.org endpoints (server side, so no CORS proxy is needed): parishsearch lists the
+// churches around a point, with or without Mass times; parishbyuri gives one church's whole
+// timetable by season, plus its contact details.
 import fs from "fs";
 
-const API = "https://5ejmibz3st5c2bwdloszdeck3u0qauwt.lambda-url.eu-west-1.on.aws/quick-find";
+const API = "https://misas.org/api";
 const OUT = "./docs/public/misas-check.json";
 const DAY = 86400000;
-const RADIUS_M = 15000;
-const CLUSTER_M = 10000;
+const SEARCH_M = 25000; // results come nearest first, 20 a page
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 // Fixed holidays (MM-DD) whose timetables differ from an ordinary week.
 const HOLIDAYS = ["03-19", "07-25", "08-15", "10-12", "11-01", "12-03", "12-06", "12-08"];
@@ -69,7 +68,8 @@ const words = (s) => fold(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !
 
 /** The misas.org parish of a place, or null when there is none or several could be it. */
 export function matchParish(place, parishes) {
-  if (place.misasId) return parishes.find((p) => String(p.id) === String(place.misasId)) || null;
+  const saved = place.misasId && parishes.find((p) => String(p.id) === String(place.misasId));
+  if (saved) return saved;
   const near = parishes
     .map((p) => ({ p, d: meters(place.pos, { lat: Number(p.lat), lon: Number(p.long) }) }))
     .filter((x) => x.d <= 200);
@@ -93,58 +93,88 @@ export function occursOn(ev, date) {
   return !dates.length || date >= dates[0];
 }
 
-async function fetchDay(fetchFn, pos, date) {
-  const res = await fetchFn(`${API}?lat=${pos.lat}&lon=${pos.lon}&radius=${RADIUS_M}&date=${date}`, { signal: AbortSignal.timeout(10000) });
+async function getJSON(fetchFn, url) {
+  const res = await fetchFn(url, { signal: AbortSignal.timeout(10000) });
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`misas.org ${res.status}`);
-  const data = (await res.json())?.morg?.data;
-  if (!Array.isArray(data)) throw new Error("misas.org: unexpected answer");
-  return data;
+  return res.json();
+}
+
+async function nearby(fetchFn, { lat, lon }) {
+  const pos = `[${lon},${lat},${SEARCH_M}]`;
+  const data = await getJSON(fetchFn, `${API}/parishsearch?sortbypos=${pos}&country=es&pos=${pos}`);
+  if (!Array.isArray(data?.pars)) throw new Error("misas.org: unexpected answer");
+  return data.pars;
+}
+
+/** The Masses of the season a date falls in (periods run from month/day to month/day). */
+export function seasonMasses(parish, date) {
+  const md = (p) => p.month * 100 + p.day;
+  const day = Number(date.slice(5, 7)) * 100 + Number(date.slice(8, 10));
+  const periods = list(parish?.periods);
+  const period = periods.find((p) => {
+    if (!p.begin?.month || !p.end?.month) return true;
+    const from = md(p.begin);
+    const to = md(p.end);
+    return from <= to ? day >= from && day <= to : day >= from || day <= to;
+  });
+  return list(period?.masses);
+}
+
+/** misas.org times on a date of an ordinary week. Days: 0-6 from Sunday, 7-8 vigils. */
+export function misasTimes(parish, date) {
+  const weekday = new Date(date).getUTCDay();
+  const codes = weekday === 6 ? [6, 7, 8] : [weekday];
+  return unique(seasonMasses(parish, date).filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => m.time));
+}
+
+/** Contact details of a parish, as a list like the site's own `social`. */
+export function parishContacts(parish) {
+  return ["telephone", "email", "web", "facebook", "youtube", "instagram", "twitter"].map((k) => String(parish?.[k] ?? "").trim()).filter(Boolean);
 }
 
 const unique = (times) => [...new Set(times.map(normTime).filter(Boolean))].sort();
 
+async function findParish(fetchFn, place) {
+  let uri = place.misasUri;
+  if (!uri) uri = matchParish(place, await nearby(fetchFn, place.pos))?.uri;
+  return uri ? getJSON(fetchFn, `${API}/parishbyuri/${encodeURIComponent(uri)}`) : null;
+}
+
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
 export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch } = {}) {
   const massType = list(config?.["event-types"]?.list).find((t) => fold(t?.id) === "mass");
-  // Imported calendars may not name their place as the site does: comparing would give false alarms.
-  if (list(massType?.calendar).some(Boolean)) return null;
+  // Imported calendars may not name their place as the site does: identify, but do not compare.
+  const imported = list(massType?.calendar).some(Boolean);
+  const masses = imported ? [] : list(events).filter((e) => e?.type === "mass");
 
-  const masses = list(events).filter((e) => e?.type === "mass");
   const places = list(config?.info?.places)
     .map((p) => ({ ...p, pos: position(p?.geo) }))
-    .filter((p) => p.pos);
-  for (const p of places) p.events = masses.filter((e) => list(e.locations).some((l) => fold(l) === fold(p.name)));
-  const checked = places.filter((p) => p.events.length);
-  if (!checked.length) return null;
+    .filter((p) => p.pos || p.misasUri);
+  if (!places.length) return null;
 
   const week = ordinaryWeek(now);
-  const clusters = [];
-  for (const p of checked) {
-    const c = clusters.find((x) => meters(x.pos, p.pos) <= CLUSTER_M);
-    if (c) c.places.push(p);
-    else clusters.push({ pos: p.pos, places: [p] });
-  }
-
-  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
-  for (const cluster of clusters) {
-    const byDay = [];
-    for (const date of week) byDay.push(await fetchDay(fetchFn, cluster.pos, date));
-    const parishes = [...new Map(byDay.flat().map((p) => [String(p.id), p])).values()];
-    for (const place of cluster.places) {
-      const parish = matchParish(place, parishes);
-      if (!parish) {
-        result.unmatched.push(place.name);
-        continue;
-      }
-      const id = String(parish.id);
-      const misas = {};
-      const web = {};
-      week.forEach((date, i) => {
-        misas[date] = unique(byDay[i].filter((p) => String(p.id) === id).flatMap((p) => list(p.mass)).map((m) => m.time));
-        web[date] = unique(place.events.filter((e) => occursOn(e, date)).flatMap((e) => list(e.times)));
-      });
-      result.places.push({ id: place.id, name: place.name, address: place.address || "", misasId: id, misas, web });
+  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], identified: [], unmatched: [] };
+  for (const place of places) {
+    const mine = masses.filter((e) => list(e.locations).some((l) => fold(l) === fold(place.name)));
+    const parish = await findParish(fetchFn, place);
+    if (!parish) {
+      if (mine.length) result.unmatched.push(place.name);
+      continue;
     }
+    const found = { id: place.id, name: place.name, misasUri: parish.uri, social: parishContacts(parish) };
+    // Without Masses of its own (a hall next to a church, say) there is nothing to compare.
+    if (!mine.length) {
+      result.identified.push(found);
+      continue;
+    }
+    const misas = {};
+    const web = {};
+    for (const date of week) {
+      misas[date] = misasTimes(parish, date);
+      web[date] = unique(mine.filter((e) => occursOn(e, date)).flatMap((e) => list(e.times)));
+    }
+    result.places.push({ ...found, address: place.address || "", misas, web });
   }
   return result;
 }
