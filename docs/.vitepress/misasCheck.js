@@ -85,10 +85,36 @@ export function seasonMasses(parish, date) {
 export function misasTimes(parish, date) {
   const weekday = new Date(date).getUTCDay();
   const codes = weekday === 6 ? [6, 7, 8] : [weekday];
-  return unique(seasonMasses(parish, date).filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => m.time));
+  return slots(seasonMasses(parish, date).filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => [m.time, misasWeeks(m)]));
 }
 
-const unique = (times) => [...new Set(times.map(normTime).filter(Boolean))].sort();
+const EVERY = [1, 2, 3, 4, 5];
+
+/**
+ * [[time, weeks]] (no weeks = every week) -> sorted entries, one per time: "19:00", or
+ * "19:00@1,3" when it is only on those weeks of the month (-1 = the last one).
+ */
+function slots(pairs) {
+  const byTime = new Map();
+  for (const [time, weeks] of pairs) {
+    const t = normTime(time);
+    if (!t) continue;
+    const set = byTime.get(t) || new Set();
+    for (const w of weeks.length ? weeks : EVERY) set.add(w);
+    byTime.set(t, set);
+  }
+  return [...byTime]
+    .map(([t, set]) => (EVERY.every((w) => set.has(w)) ? t : `${t}@${[...set].sort((a, b) => a - b).join()}`))
+    .sort();
+}
+
+/** `weeks` counts from the start of the month, `weeks_negative` from its end. */
+const misasWeeks = (m) => [
+  ...[].concat(m.weeks || []).map(Number).filter((w) => w >= 1 && w <= 5),
+  ...[].concat(m.weeks_negative || []).map(Number).filter(Boolean).map((w) => -Math.abs(w)),
+];
+
+const weeksOf = (ev) => list(ev.byweek).map((w) => Number(/^WEEK([1-5])$/i.exec(String(w))?.[1])).filter(Boolean);
 
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
 export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch } = {}) {
@@ -100,7 +126,7 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
   const masses = list(events).filter((e) => e?.type === "mass" && repeats(e));
 
   const week = ordinaryWeek(now);
-  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
+  const result = { ok: true, version: 2, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
   for (const place of list(config?.info?.places)) {
     const mine = masses.filter((e) => list(e.locations).some((l) => fold(l) === fold(place.name)));
     if (!mine.length) continue;
@@ -113,7 +139,8 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
     const web = {};
     for (const date of week) {
       misas[date] = misasTimes(parish, date);
-      web[date] = unique(mine.filter((e) => occursOn(e, date)).flatMap((e) => list(e.times)));
+      // The weeks of the month are part of each time, so they do not filter the day here.
+      web[date] = slots(mine.filter((e) => occursOn({ ...e, byweek: [] }, date)).flatMap((e) => list(e.times).map((t) => [t, weeksOf(e)])));
     }
     result.places.push({ id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas, web });
   }

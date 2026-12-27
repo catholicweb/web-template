@@ -51,6 +51,14 @@ describe("misas check", () => {
     expect(r.places[0].web["2027-01-13"]).toEqual([]);
   });
 
+  it("keeps the weeks of the month on each time", async () => {
+    const monthly = { periods: [{ masses: [{ days: [7], time: "17:00", weeks: [1], weeks_negative: 0 }] }] };
+    const mine = [{ type: "mass", locations: ["Leitza"], byday: ["SA"], byweek: ["WEEK1"], times: ["17:00"] }];
+    const r = await checkMisas(config, mine, { now, fetchFn: async () => ({ ok: true, status: 200, json: async () => monthly }) });
+    expect(r.places[0].misas["2027-01-16"]).toEqual(["17:00@1"]);
+    expect(r.places[0].web["2027-01-16"]).toEqual(["17:00@1"]);
+  });
+
   it("fails rather than recording no Masses", async () => {
     await expect(checkMisas(config, events, { now, fetchFn: async () => ({ ok: false, status: 500 }) })).rejects.toThrow("500");
   });
