@@ -129,7 +129,7 @@ const misasWeeks = (m) => [
 const weeksOf = (ev) => list(ev.byweek).map((w) => Number(/^WEEK([1-5])$/i.exec(String(w))?.[1])).filter(Boolean);
 
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
-export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch } = {}) {
+export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch, pages } = {}) {
   const massType = list(config?.["event-types"]?.list).find((t) => fold(t?.id) === "mass");
   // Imported calendars may not name their place as the site does: comparing would give false alarms.
   const imported = (t) => list(t?.calendar).some(Boolean);
@@ -160,6 +160,7 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
     // The weeks of the month are part of each time, so they do not filter the day here.
     const siteTimes = (evs) => byDate((date) => slots(evs.filter((e) => occursOn({ ...e, byweek: [] }, date)).flatMap((e) => list(e.times).map((t) => [t, weeksOf(e)]))));
     // Compared even with no Masses on the site: misas.org may have some.
+    // `page` is the place's own page on the site, for the correction e-mail.
     const entry = { id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas: byDate((d) => misasTimes(parish, d)), web: siteTimes(mine) };
     if (adorations) {
       const adoration = {
@@ -169,6 +170,7 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
       };
       if ([adoration.misas, adoration.web].some((side) => Object.values(side).some((t) => t.length))) entry.adoration = adoration;
     }
+    if (pages?.get(place.name)) entry.page = pages.get(place.name);
     // Not compared yet: kept to compare the events of feast days later.
     if (parish.feasts) entry.feasts = parish.feasts;
     result.places.push(entry);
@@ -177,10 +179,10 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
 }
 
 /** Build step: never fails the build. */
-export async function writeMisasCheck(config, events) {
+export async function writeMisasCheck(config, events, pages) {
   let result;
   try {
-    result = await checkMisas(config, events);
+    result = await checkMisas(config, events, { pages });
   } catch (e) {
     console.warn("misas: check failed:", e.message);
     result = { ok: false, checkedAt: iso(Date.now()) };
