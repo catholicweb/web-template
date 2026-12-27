@@ -95,7 +95,9 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
   const massType = list(config?.["event-types"]?.list).find((t) => fold(t?.id) === "mass");
   // Imported calendars may not name their place as the site does: comparing would give false alarms.
   if (list(massType?.calendar).some(Boolean)) return null;
-  const masses = list(events).filter((e) => e?.type === "mass");
+  // Only repeating events: the comparison is of weekly patterns, so one-off Masses are left out.
+  const repeats = (e) => list(e.byday).some((r) => DAYS.includes(String(r).toUpperCase()));
+  const masses = list(events).filter((e) => e?.type === "mass" && repeats(e));
 
   const week = ordinaryWeek(now);
   const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };

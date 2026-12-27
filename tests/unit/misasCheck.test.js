@@ -45,6 +45,12 @@ describe("misas check", () => {
     expect(r.unmatched).toEqual(["Areso"]);
   });
 
+  it("leaves one-off Masses out of the weekly pattern", async () => {
+    const oneOff = { type: "mass", locations: ["Leitza"], byday: [], dates: ["2027-01-13"], times: ["11:00"] };
+    const r = await checkMisas(config, [...events, oneOff], { now, fetchFn: answer });
+    expect(r.places[0].web["2027-01-13"]).toEqual([]);
+  });
+
   it("fails rather than recording no Masses", async () => {
     await expect(checkMisas(config, events, { now, fetchFn: async () => ({ ok: false, status: 500 }) })).rejects.toThrow("500");
   });
