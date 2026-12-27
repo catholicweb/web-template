@@ -150,18 +150,17 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
     const here = (e) => list(e.locations).some((l) => fold(l) === fold(place.name));
     const mine = masses.filter(here);
     const adoring = list(adorations).filter(here);
-    if (!mine.length && !adoring.length) continue;
     const parish = place.misasUri ? await getJSON(fetchFn, `${API}/parishbyuri/${encodeURIComponent(place.misasUri)}`) : null;
     if (!parish) {
-      result.unmatched.push(place.name);
+      // Without a uri nor events there may be nothing on either side: not worth reporting.
+      if (place.misasUri || mine.length || adoring.length) result.unmatched.push(place.name);
       continue;
     }
     const byDate = (times) => Object.fromEntries(week.map((date) => [date, times(date)]));
     // The weeks of the month are part of each time, so they do not filter the day here.
     const siteTimes = (evs) => byDate((date) => slots(evs.filter((e) => occursOn({ ...e, byweek: [] }, date)).flatMap((e) => list(e.times).map((t) => [t, weeksOf(e)]))));
-    const entry = { id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas: {}, web: {} };
-    if (mine.length) Object.assign(entry, { misas: byDate((d) => misasTimes(parish, d)), web: siteTimes(mine) });
-    else entry.masses = false; // only adoration here: Masses are not compared
+    // Compared even with no Masses on the site: misas.org may have some.
+    const entry = { id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas: byDate((d) => misasTimes(parish, d)), web: siteTimes(mine) };
     if (adorations) {
       const adoration = {
         misas: byDate((d) => adorationTimes(parish, d)),

@@ -70,10 +70,11 @@ describe("misas check", () => {
     expect(r.places[0].feasts).toEqual(feasts);
   });
 
-  it("does not compare Masses where the site only has adoration", async () => {
-    const only = [{ type: "adoracion", locations: ["Leitza"], byday: ["FR"], times: ["20:15"] }];
-    const r = await checkMisas(config, only, { now, fetchFn: answer });
-    expect(r.places[0]).toMatchObject({ masses: false, misas: {}, web: {} });
+  it("compares a place that has no Masses on the site", async () => {
+    const r = await checkMisas(config, [], { now, fetchFn: answer });
+    expect(r.places[0].misas["2027-01-12"]).toEqual(["18:30"]);
+    expect(r.places[0].web["2027-01-12"]).toEqual([]);
+    expect(r.unmatched).toEqual([]);
   });
 
   it("fails rather than recording no Masses", async () => {
