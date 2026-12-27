@@ -374,7 +374,6 @@ async function run() {
   await getFontCSS(THEME);
   await printCSS();
   const calendar = await fetchCalendar();
-  await writeMisasCheck(config, calendar);
   await generateIcons();
   const videos = await fetchVideos();
   const instagram = await fetchInstagram();
@@ -499,6 +498,15 @@ async function run() {
       }
     }
   }
+
+  // After naming, so that the check can point at each place's own page (default language).
+  const placePages = new Map();
+  for (const place of places) {
+    if (!place?.name) continue;
+    const names = outNames.get(pages.find((p) => p.slug === slugify(place.name)));
+    if (names) placePages.set(place.name, "/" + names[NAMING.TARGET_LANGS[0]] + "/");
+  }
+  await writeMisasCheck(config, calendar, placePages);
 
   if (hasEventPages) {
     // Re-write calendar.json with the link field added to page-producing events

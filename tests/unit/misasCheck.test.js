@@ -70,6 +70,11 @@ describe("misas check", () => {
     expect(r.places[0].feasts).toEqual(feasts);
   });
 
+  it("records the place's own page", async () => {
+    const r = await checkMisas(config, events, { now, fetchFn: answer, pages: new Map([["Leitza", "/leitza/"]]) });
+    expect(r.places[0].page).toBe("/leitza/");
+  });
+
   it("compares a place that has no Masses on the site", async () => {
     const r = await checkMisas(config, [], { now, fetchFn: answer });
     expect(r.places[0].misas["2027-01-12"]).toEqual(["18:30"]);
