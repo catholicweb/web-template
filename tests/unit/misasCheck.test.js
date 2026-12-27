@@ -59,6 +59,23 @@ describe("misas check", () => {
     expect(r.places[0].web["2027-01-16"]).toEqual(["17:00@1"]);
   });
 
+  it("publishes adoration next to the Masses, and keeps feasts", async () => {
+    const feasts = { masses: [{ name: "Jueves Santo", time: "19:00" }] };
+    const data = { ...parish, feasts, adorations: [{ begin: "20:15", end: "21:00", days: [5], comments: "En invierno" }] };
+    const mine = [...events, { type: "other", title: "Adoración", locations: ["Leitza"], byday: ["TH"], times: ["20:00"] }];
+    const r = await checkMisas(config, mine, { now, fetchFn: async () => ({ ok: true, status: 200, json: async () => data }) });
+    expect(r.places[0].adoration.misas["2027-01-15"]).toEqual(["20:15"]);
+    expect(r.places[0].adoration.web["2027-01-14"]).toEqual(["20:00"]);
+    expect(r.places[0].adoration.notes).toEqual(["En invierno"]);
+    expect(r.places[0].feasts).toEqual(feasts);
+  });
+
+  it("does not compare Masses where the site only has adoration", async () => {
+    const only = [{ type: "adoracion", locations: ["Leitza"], byday: ["FR"], times: ["20:15"] }];
+    const r = await checkMisas(config, only, { now, fetchFn: answer });
+    expect(r.places[0]).toMatchObject({ masses: false, misas: {}, web: {} });
+  });
+
   it("fails rather than recording no Masses", async () => {
     await expect(checkMisas(config, events, { now, fetchFn: async () => ({ ok: false, status: 500 }) })).rejects.toThrow("500");
   });
