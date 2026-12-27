@@ -83,37 +83,95 @@ export function seasonMasses(parish, date) {
 
 /** misas.org times on a date of an ordinary week. Days: 0-6 from Sunday, 7-8 vigils. */
 export function misasTimes(parish, date) {
-  const weekday = new Date(date).getUTCDay();
-  const codes = weekday === 6 ? [6, 7, 8] : [weekday];
-  return unique(seasonMasses(parish, date).filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => m.time));
+  return timesOn(seasonMasses(parish, date), date, "time");
 }
 
-const unique = (times) => [...new Set(times.map(normTime).filter(Boolean))].sort();
+/** misas.org adoration on a date. It has no seasons (only free-text comments); only the start is compared. */
+export function adorationTimes(parish, date) {
+  return timesOn(list(parish?.adorations), date, "begin");
+}
+
+function timesOn(items, date, key) {
+  const weekday = new Date(date).getUTCDay();
+  const codes = weekday === 6 ? [6, 7, 8] : [weekday];
+  return slots(items.filter((m) => list(m.days).some((d) => codes.includes(d))).map((m) => [m[key], misasWeeks(m)]));
+}
+
+// Adoration has no fixed type id: it is recognised by the name of the type or of the event.
+const saysAdoration = (...names) => names.some((n) => fold(n).includes("adora"));
+
+const EVERY = [1, 2, 3, 4, 5];
+
+/**
+ * [[time, weeks]] (no weeks = every week) -> sorted entries, one per time: "19:00", or
+ * "19:00@1,3" when it is only on those weeks of the month (-1 = the last one).
+ */
+function slots(pairs) {
+  const byTime = new Map();
+  for (const [time, weeks] of pairs) {
+    const t = normTime(time);
+    if (!t) continue;
+    const set = byTime.get(t) || new Set();
+    for (const w of weeks.length ? weeks : EVERY) set.add(w);
+    byTime.set(t, set);
+  }
+  return [...byTime]
+    .map(([t, set]) => (EVERY.every((w) => set.has(w)) ? t : `${t}@${[...set].sort((a, b) => a - b).join()}`))
+    .sort();
+}
+
+/** `weeks` counts from the start of the month, `weeks_negative` from its end. */
+const misasWeeks = (m) => [
+  ...[].concat(m.weeks || []).map(Number).filter((w) => w >= 1 && w <= 5),
+  ...[].concat(m.weeks_negative || []).map(Number).filter(Boolean).map((w) => -Math.abs(w)),
+];
+
+const weeksOf = (ev) => list(ev.byweek).map((w) => Number(/^WEEK([1-5])$/i.exec(String(w))?.[1])).filter(Boolean);
 
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
 export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch } = {}) {
   const massType = list(config?.["event-types"]?.list).find((t) => fold(t?.id) === "mass");
   // Imported calendars may not name their place as the site does: comparing would give false alarms.
-  if (list(massType?.calendar).some(Boolean)) return null;
-  const masses = list(events).filter((e) => e?.type === "mass");
+  const imported = (t) => list(t?.calendar).some(Boolean);
+  if (imported(massType)) return null;
+  const adorationTypes = list(config?.["event-types"]?.list).filter((t) => saysAdoration(t?.id, t?.label, t?.defaults?.title, t?.defaults?.name));
+  const adorationIds = adorationTypes.map((t) => fold(t?.id));
+  // Only repeating events: the comparison is of weekly patterns, so one-off Masses are left out.
+  const repeats = (e) => list(e.byday).some((r) => DAYS.includes(String(r).toUpperCase()));
+  const repeating = list(events).filter((e) => e && repeats(e));
+  const masses = repeating.filter((e) => e.type === "mass");
+  const adorations = adorationTypes.some(imported)
+    ? null
+    : repeating.filter((e) => e.type !== "mass" && (adorationIds.includes(fold(e.type)) || saysAdoration(e.type, e.title)));
 
   const week = ordinaryWeek(now);
-  const result = { ok: true, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
+  const result = { ok: true, version: 2, checkedAt: iso(now.getTime()), week, places: [], unmatched: [] };
   for (const place of list(config?.info?.places)) {
-    const mine = masses.filter((e) => list(e.locations).some((l) => fold(l) === fold(place.name)));
-    if (!mine.length) continue;
+    const here = (e) => list(e.locations).some((l) => fold(l) === fold(place.name));
+    const mine = masses.filter(here);
+    const adoring = list(adorations).filter(here);
     const parish = place.misasUri ? await getJSON(fetchFn, `${API}/parishbyuri/${encodeURIComponent(place.misasUri)}`) : null;
     if (!parish) {
-      result.unmatched.push(place.name);
+      // Without a uri nor events there may be nothing on either side: not worth reporting.
+      if (place.misasUri || mine.length || adoring.length) result.unmatched.push(place.name);
       continue;
     }
-    const misas = {};
-    const web = {};
-    for (const date of week) {
-      misas[date] = misasTimes(parish, date);
-      web[date] = unique(mine.filter((e) => occursOn(e, date)).flatMap((e) => list(e.times)));
+    const byDate = (times) => Object.fromEntries(week.map((date) => [date, times(date)]));
+    // The weeks of the month are part of each time, so they do not filter the day here.
+    const siteTimes = (evs) => byDate((date) => slots(evs.filter((e) => occursOn({ ...e, byweek: [] }, date)).flatMap((e) => list(e.times).map((t) => [t, weeksOf(e)]))));
+    // Compared even with no Masses on the site: misas.org may have some.
+    const entry = { id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas: byDate((d) => misasTimes(parish, d)), web: siteTimes(mine) };
+    if (adorations) {
+      const adoration = {
+        misas: byDate((d) => adorationTimes(parish, d)),
+        web: siteTimes(adoring),
+        notes: [...new Set([...list(parish.adorations).map((a) => a.comments), parish.adorations_comment].filter(Boolean))],
+      };
+      if ([adoration.misas, adoration.web].some((side) => Object.values(side).some((t) => t.length))) entry.adoration = adoration;
     }
-    result.places.push({ id: place.id, name: place.name, address: place.address || "", misasUri: place.misasUri, misas, web });
+    // Not compared yet: kept to compare the events of feast days later.
+    if (parish.feasts) entry.feasts = parish.feasts;
+    result.places.push(entry);
   }
   return result.places.length || result.unmatched.length ? result : null;
 }
