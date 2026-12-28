@@ -4,12 +4,6 @@ import { NavigationRoute, registerRoute, setCatchHandler } from "workbox-routing
 import { CacheFirst, NetworkFirst, StaleWhileRevalidate } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 
-// Firebase Messaging — must come after Workbox imports so __WB_MANIFEST
-// is available for precacheAndRoute above. The /sw import path is the
-// SW-specific entry point (see firebase docs).
-import { initializeApp } from "firebase/app";
-import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
-
 // Remove precache entries from old service worker versions
 cleanupOutdatedCaches();
 
@@ -22,16 +16,6 @@ clientsClaim();
 // When prompted via SKIP_WAITING message, activate the new SW right away
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
-});
-
-// Swallow the known, unfixed Firebase Messaging SDK bug: an internal
-// listener sometimes reads `.pushManager` off an undefined registration
-// reference after this worker takes over via clientsClaim()/skipWaiting().
-// See https://github.com/firebase/firebase-js-sdk/issues/9213 — not our bug,
-// this just stops it from surfacing as an uncaught rejection in the SW.
-self.addEventListener("unhandledrejection", (event) => {
-  const msg = String(event.reason?.message || event.reason || "");
-  if (msg.includes("pushManager")) event.preventDefault();
 });
 
 // NetworkFirst for page navigations (5 s timeout, then serve from cache).
@@ -135,37 +119,27 @@ setCatchHandler(async ({ request }) => {
   return Response.error();
 });
 
-/* ── FCM BACKGROUND MESSAGES ──────────────────────────────────────────────── */
+/* ── PUSH MESSAGES ────────────────────────────────────────────────────────── */
 
-// Initialize Firebase only when config is provided (canary builds / dev
-// without env vars get __FIREBASE_CONFIG__ === {} → apiKey is undefined → skipped).
-// This MUST run synchronously: getMessaging() adds the "push" listener, and a
-// service worker woken by a push only delivers it to listeners added during the
-// initial script evaluation. The try/catch covers browsers without Messaging.
-if (typeof __FIREBASE_CONFIG__ !== "undefined" && __FIREBASE_CONFIG__?.apiKey) {
+// Messages are sent through FCM, but the Firebase SDK is not loaded here: it
+// would run on every start of this worker. The page still uses it to subscribe.
+// The listener must be added during the initial script evaluation.
+self.addEventListener("push", (event) => {
+  let payload = {};
   try {
-    initializeApp(__FIREBASE_CONFIG__);
-    const messaging = getMessaging();
-    onBackgroundMessage(messaging, async (payload) => {
-      // Let browser natively handle standard FCM notifications (notification payload)
-      if (payload.notification) return;
-
-      const data = payload.data || {};
-      const title = data.title || "Nueva notificación";
-
-      let iconUrl = "/icon-192.png";
-      const options = {
-        body: data.body || "",
-        icon: iconUrl,
-        badge: iconUrl,
-        data: { url: data.url || "/" },
-      };
-      return self.registration.showNotification(title, options);
-    });
-  } catch (err) {
-    console.warn("FCM unavailable in this service worker:", err);
-  }
-}
+    payload = event.data?.json() || {};
+  } catch {}
+  const n = payload.notification || payload.data || {};
+  const url = n.data?.url || payload.fcmOptions?.link || n.url || "/";
+  event.waitUntil(
+    self.registration.showNotification(n.title || "Nueva notificación", {
+      body: n.body || "",
+      icon: n.icon || "/icon-192.png",
+      badge: n.badge || "/icon-192.png",
+      data: { url: new URL(url, self.location.origin).href },
+    })
+  );
+});
 
 /* ── NOTIFICATION CLICK HANDLERS ────────────────────────────────────────────── */
 
