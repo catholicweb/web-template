@@ -22,8 +22,6 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { useData } from "vitepress";
 import { useRegisterSW } from "virtual:pwa-register/vue";
-import versions from "../../../public/icon-versions.json";
-const v = (f) => versions[f] ? `?v=${versions[f]}` : "";
 
 const { theme } = useData();
 // Default to false so it doesn't flicker on already-installed apps
@@ -90,7 +88,6 @@ const waitForSwReady = () =>
 
 // ─── FCM notification setup ───
 async function setupNotifications(alreadyGranted = false) {
-  console.log("[FCM] setupNotifications ENTER");
   if (typeof __FIREBASE_CONFIG__ === "undefined" || !__FIREBASE_CONFIG__?.apiKey) {
     return; // FCM not configured (canary build / unconfigured site)
   }
@@ -101,15 +98,12 @@ async function setupNotifications(alreadyGranted = false) {
 
   // iOS requires standalone (Home Screen) + user gesture for push permissions
   if (isIOS() && !isStandalone()) return;
-  console.log("[FCM] guards passed — apiKey:", !!__FIREBASE_CONFIG__?.apiKey, "topic:", __FCM_TOPIC__ ? "yes" : "no", "endpoint:", __FCM_TOKEN_ENDPOINT__ ? "yes" : "no", "sw:", "serviceWorker" in navigator, "push:", "PushManager" in window);
 
   if (notificationsSetupInProgress) return; // already registering, don't race it
   notificationsSetupInProgress = true;
 
   try {
-    console.log("[FCM] setup start");
     const permission = alreadyGranted ? "granted" : await Notification.requestPermission();
-    console.log("[FCM] permission:", permission);
     if (permission !== "granted") {
       state.value.showBell = true;
       return;
@@ -118,7 +112,7 @@ async function setupNotifications(alreadyGranted = false) {
 
     // Loaded only once permission is granted, so most visitors never download Firebase.
     // Keep this after requestPermission(): iOS needs that call inside the user gesture.
-    const [{ initializeApp, getApp }, { getMessaging, getToken, onMessage }] = await Promise.all([import("firebase/app"), import("firebase/messaging")]);
+    const [{ initializeApp, getApp }, { getMessaging, getToken }] = await Promise.all([import("firebase/app"), import("firebase/messaging")]);
 
     let app;
     try {
@@ -128,7 +122,6 @@ async function setupNotifications(alreadyGranted = false) {
     }
     const messaging = getMessaging(app);
     const swRegistration = await waitForSwReady();
-    console.log("[FCM] swRegistration ready");
     if (!swRegistration) return; // SW not ready
 
     if (!__FIREBASE_CONFIG__.vapidKey) {
@@ -140,7 +133,6 @@ async function setupNotifications(alreadyGranted = false) {
       vapidKey: __FIREBASE_CONFIG__.vapidKey,
       serviceWorkerRegistration: swRegistration,
     });
-    console.log("[FCM] token:", token ? token.slice(0, 8) + "..." : null);
 
     if (!token) {
       console.warn("No FCM token received");
@@ -152,46 +144,24 @@ async function setupNotifications(alreadyGranted = false) {
     // uses the FCM HTTP API with a server key — the browser cannot
     // subscribe tokens to topics itself (web SDK limitation). See
     // firebase/firebase-js-sdk#5289.
-    // Avoid hitting the endpoint on every load when the token hasn't changed.
-    const cachedToken = typeof window !== "undefined" ? localStorage.getItem("fcm_token_v2") : null;
-    console.log("[FCM] compare cached vs token — cached:", cachedToken ? "yes" : "no", "same?", cachedToken === token);
-    if (cachedToken !== token) {
-      console.log("[FCM] posting to endpoint");
+    // Send when the token changes, and weekly so that a subscription lost on
+    // the server side is restored.
+    const sentAt = Number(localStorage.getItem("fcm_sent_at")) || 0;
+    if (localStorage.getItem("fcm_token_v2") !== token || Date.now() - sentAt > 7 * 24 * 60 * 60 * 1000) {
       const res = await fetch(__FCM_TOKEN_ENDPOINT__, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, site: __FCM_TOPIC__ }),
       });
-      // Only cache on success, so a failed subscription is retried on the next load.
+      // Only remember on success, so a failed subscription is retried on the next load.
       if (!res.ok) throw new Error(`topic subscription failed (${res.status})`);
-      // New key: browsers that cached "fcm_token" after a failed request subscribe again.
       localStorage.setItem("fcm_token_v2", token);
-      console.log("[FCM] endpoint posted + saved");
+      localStorage.setItem("fcm_sent_at", String(Date.now()));
     }
-
-    console.log(`FCM token registered for topic: ${__FCM_TOPIC__}`);
-
-    // Foreground message handler — show an in-app notification when
-    // the page is open and an FCM message arrives.
-    onMessage(messaging, (payload) => {
-      const notification = payload.notification || {};
-      const data = payload.data || {};
-      const title = notification.title || data.title || "Nueva notificación";
-      const body = notification.body || data.body || "";
-      const url = data.url || "/";
-      // Use SW registration so clicks trigger notificationclick / clients.openWindow
-      swRegistration.showNotification(title, {
-        body,
-        icon: `/icon-192.png${v("icon-192.png")}`,
-        badge: `/icon-192.png${v("icon-192.png")}`,
-        data: { url },
-      });
-    });
   } catch (err) {
     console.error("FCM setup error:", err);
   } finally {
     notificationsSetupInProgress = false;
-    console.log("[FCM] finished (inProgress reset)");
   }
 }
 
@@ -241,9 +211,8 @@ onMounted(() => {
         // RETURNING VISITOR FIX: permission was already granted in a past
         // session, so the bell is hidden and setupNotifications() would
         // otherwise never run again — meaning the FCM token never refreshes
-        // and onMessage() (foreground notifications) never gets registered.
+        // or gets re-sent to the server.
         // Re-run it silently on every load when permission is already granted.
-        console.log("[FCM] onMounted -> calling setupNotifications (granted)");
         notifyTimeoutId = setTimeout(() => setupNotifications(true), 5000); // delay it 5s, just to make sure it does not block anything
       } else if (Notification.permission !== "denied") {
         // Bell-triggered notifications for users who haven't granted yet
