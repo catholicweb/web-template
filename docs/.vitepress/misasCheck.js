@@ -180,6 +180,8 @@ export async function checkMisas(config, events, { now = new Date(), fetchFn = f
 
 /** Build step: never fails the build. */
 export async function writeMisasCheck(config, events, pages) {
+  // Each place's own page, for the editor: it is the website Google and misas.org should show.
+  if (pages) fs.writeFileSync("./docs/public/place-pages.json", JSON.stringify(Object.fromEntries(pages)));
   let result;
   try {
     result = await checkMisas(config, events, { pages });
