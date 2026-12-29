@@ -1,5 +1,5 @@
 // events.jsonld: Mass, adoration and confession times as schema.org Events.
-// The contract with consumers is docs/EVENTS_FEED.md. Pure module (no I/O).
+// The contract with consumers is EVENTS_FEED.md. Pure module (no I/O).
 //
 // Recurring celebrations carry an eventSchedule; single ones a startDate. Only rules
 // a Schedule cannot express are listed date by date. It reads the raw sources (config

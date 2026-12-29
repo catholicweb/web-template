@@ -28,7 +28,7 @@ function exportCalendar(events, config = {}) {
   }
 }
 
-// Mass / adoration / confession times for third parties (docs/EVENTS_FEED.md).
+// Mass / adoration / confession times for third parties (EVENTS_FEED.md).
 function exportEventsFeed(config, { sources, failed }) {
   const file = `./docs/public/${FEED_FILE}`;
   fs.rmSync(file, { force: true });
