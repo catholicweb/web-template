@@ -7,9 +7,9 @@ Mass, adoration and confession times of one site, as [schema.org](https://schema
 
 | Celebration | `additionalType` |
 | --- | --- |
-| Mass | `https://www.wikidata.org/wiki/Q132612` |
-| Eucharistic adoration | `https://www.wikidata.org/wiki/Q1059575` |
-| Confession | `https://www.wikidata.org/wiki/Q183959` |
+| Mass | `http://www.wikidata.org/entity/Q132612` |
+| Eucharistic adoration | `http://www.wikidata.org/entity/Q1059575` |
+| Confession | `http://www.wikidata.org/entity/Q14955083` |
 
 `location` is the `@id` of a `Place` in the same `@graph`; `address` and `geo` are present when known.
 

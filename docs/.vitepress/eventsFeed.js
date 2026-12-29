@@ -16,9 +16,9 @@ export const FEED_FILE = "events.jsonld";
 export const FEED_DAYS = 90;
 // Calendar event type id -> Wikidata item published as additionalType.
 export const TYPE_URIS = {
-  mass: "https://www.wikidata.org/wiki/Q132612",
-  adoration: "https://www.wikidata.org/wiki/Q1059575",
-  confessions: "https://www.wikidata.org/wiki/Q183959",
+  mass: "http://www.wikidata.org/entity/Q132612",
+  adoration: "http://www.wikidata.org/entity/Q1059575",
+  confessions: "http://www.wikidata.org/entity/Q14955083",
 };
 export const FEED_TYPES = Object.keys(TYPE_URIS);
 

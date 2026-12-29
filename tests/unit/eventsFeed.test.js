@@ -113,7 +113,7 @@ describe("the whole feed", () => {
       { type: "confessions", location: "p1", times: ["18:00"], rrule: ["sa"] },
       { type: "group", location: "p1", times: ["18:00"], rrule: ["sa"] },
     ]);
-    expect(events.map((e) => e.additionalType).sort()).toEqual(["Q1059575", "Q132612", "Q183959"].map((q) => `https://www.wikidata.org/wiki/${q}`));
+    expect(events.map((e) => e.additionalType).sort()).toEqual(["Q1059575", "Q132612", "Q14955083"].map((q) => `http://www.wikidata.org/entity/${q}`));
     expect(schedulesOf(events.filter((e) => e.additionalType === TYPE_URIS.mass)).map((s) => s.startTime)).toEqual(["10:00:00", "12:00:00"]);
   });
   it("leaves out and reports what has no time or no place", () => {
