@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildEventsFeed, nativeDays, nativeSeries, TYPE_URI } from "../../docs/.vitepress/eventsFeed.js";
+import { buildEventsFeed, nativeDays, nativeSeries, TYPE_URIS } from "../../docs/.vitepress/eventsFeed.js";
 
 const now = new Date("2026-12-29T12:00:00Z");
 const window = { from: "2027-01-01", to: "2027-02-28" };
@@ -113,8 +113,8 @@ describe("the whole feed", () => {
       { type: "confessions", location: "p1", times: ["18:00"], rrule: ["sa"] },
       { type: "group", location: "p1", times: ["18:00"], rrule: ["sa"] },
     ]);
-    expect(events.map((e) => e.additionalType).sort()).toEqual(["adoration", "confessions", "mass"].map((t) => TYPE_URI + t));
-    expect(schedulesOf(events.filter((e) => e.additionalType.endsWith("mass"))).map((s) => s.startTime)).toEqual(["10:00:00", "12:00:00"]);
+    expect(events.map((e) => e.additionalType).sort()).toEqual(["Q1059575", "Q132612", "Q14955083"].map((q) => `http://www.wikidata.org/entity/${q}`));
+    expect(schedulesOf(events.filter((e) => e.additionalType === TYPE_URIS.mass)).map((s) => s.startTime)).toEqual(["10:00:00", "12:00:00"]);
   });
   it("leaves out and reports what has no time or no place", () => {
     const r = buildEventsFeed({ now, config: config([mass({ times: [], rrule: ["su"] }), mass({ location: "", rrule: ["mo"] })]) });

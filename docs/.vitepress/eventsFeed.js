@@ -14,8 +14,13 @@ import { slugify, getCode } from "./utils.js";
 
 export const FEED_FILE = "events.jsonld";
 export const FEED_DAYS = 90;
-export const FEED_TYPES = ["mass", "adoration", "confessions"];
-export const TYPE_URI = "https://parroquia.app/ns/event-type#";
+// Calendar event type id -> Wikidata item published as additionalType.
+export const TYPE_URIS = {
+  mass: "http://www.wikidata.org/entity/Q132612",
+  adoration: "http://www.wikidata.org/entity/Q1059575",
+  confessions: "http://www.wikidata.org/entity/Q14955083",
+};
+export const FEED_TYPES = Object.keys(TYPE_URIS);
 
 const TZ = "Europe/Madrid";
 const DAY_MS = 86400000;
@@ -429,7 +434,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       const event = {
         "@type": "Event",
         "@id": id,
-        additionalType: TYPE_URI + type,
+        additionalType: TYPE_URIS[type],
         name,
         location: { "@id": location },
         description: notes || undefined,
