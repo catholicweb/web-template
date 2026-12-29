@@ -19,6 +19,7 @@ export const TYPE_URIS = {
   mass: "http://www.wikidata.org/entity/Q132612",
   adoration: "http://www.wikidata.org/entity/Q1059575",
   confessions: "http://www.wikidata.org/entity/Q14955083",
+  funeral: "http://www.wikidata.org/entity/Q7361870",
 };
 export const FEED_TYPES = Object.keys(TYPE_URIS);
 
@@ -74,7 +75,8 @@ export function nativeDays(e, window, warn = () => {}) {
       const weekly = activeWeek && matches({ y, m, d }, rules);
       // "biweekly" alone repeats on the weekday of its date
       const fortnight = has("biweekly") && start && !weekdays.length && activeWeek && new Date(ms(day)).getUTCDay() === new Date(ms(anchor)).getUTCDay();
-      const monthly = has("monthly") && start && day.slice(8) === start.slice(8);
+      // With "which weekday of the month" (week2, -1su), "monthly" only restates it.
+      const monthly = has("monthly") && !rules.some((r) => r.n !== null) && start && day.slice(8) === start.slice(8);
       const yearly = has("yearly") && start && day.slice(5) === start.slice(5);
       if (weekly || fortnight || monthly || yearly) days.add(day);
     }
@@ -167,7 +169,7 @@ export function nativeSeries(e, window, warn = () => {}) {
       else push({ unit: "M", byDay: `${r.n}${r.day}` });
     }
   }
-  if (start && has("monthly")) push({ unit: "M", byMonthDay: [parts(start).d] });
+  if (start && has("monthly") && !rules.some((r) => r.n !== null)) push({ unit: "M", byMonthDay: [parts(start).d] });
   if (start && has("yearly")) push({ unit: "Y", byMonth: [parts(start).m], byMonthDay: [parts(start).d] });
 
   return { atoms, dates: single(explicit).filter((d) => !atoms.some((a) => fires(a, d))), except };
@@ -401,7 +403,10 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const places = new Map();
   const groups = new Map(); // one per type + place + name + notes + language
 
-  const placeRef = (place) => {
+  const listed = new Set(config.info?.places ?? []);
+  // Listed places holding worship are churches. Free-text locations and places that
+  // only hold funerals (a funeral home, a cemetery) stay a plain Place.
+  const placeRef = (place, type) => {
     const id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
     if (!places.has(id)) {
       const geo = parseGeo(place.geo);
@@ -411,8 +416,13 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         name: place.name,
         address: place.address || undefined,
         geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
+        // the same link the editor opens for this place
+        sameAs: place.googlePlaceId
+          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
+          : undefined,
       });
     }
+    if (listed.has(place) && type !== "funeral") places.get(id)["@type"] = "CatholicChurch";
     return id;
   };
 
@@ -426,7 +436,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!atoms.length && !dates.length) return;
     if (!place?.name) return warnings.add(`"${name}" (${type}) left out: no location`);
     const noTime = (value) => warnings.add(`"${name}" (${type}) left out: no valid time ("${value ?? ""}")`);
-    const location = placeRef(place);
+    const location = placeRef(place, type);
     const lang = typeof language === "string" && language ? getCode(language) : undefined;
     const extra = notes || lang ? `-${crypto.createHash("sha1").update(JSON.stringify([notes, lang])).digest("hex").slice(0, 8)}` : "";
     const id = `${feedUrl}#${type}-${location.split("#place-")[1]}-${slugify(name) || encodeURIComponent(name)}${extra}`;

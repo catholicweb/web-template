@@ -123,6 +123,40 @@ describe("the whole feed", () => {
   });
 });
 
+describe("monthly on the last Sunday", () => {
+  const monthly = { "@type": "Schedule", repeatFrequency: "P1M", byDay: "-1SU", startTime: "12:00:00", scheduleTimezone: "Europe/Madrid" };
+  it("is one P1M schedule, also when \"monthly\" is ticked too", () => {
+    expect(scheduleFor({ rrule: ["-1su"] })).toEqual([monthly]);
+    expect(scheduleFor({ rrule: ["-1su", "monthly"], date: ["2027-01-31"] })).toEqual([{ ...monthly, startDate: "2027-01-31" }]);
+    expect(days({ rrule: ["-1su", "monthly"], date: ["2027-01-31"] })).toEqual(["2027-01-31", "2027-02-28"]);
+  });
+  it("from an imported calendar", () => {
+    for (const rule of ["FREQ=MONTHLY;BYDAY=-1SU", "FREQ=MONTHLY;BYDAY=SU;BYSETPOS=-1"]) {
+      const text = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Madrid:20270131T120000\r\nRRULE:${rule}\r\nSUMMARY:Misa\r\nLOCATION:Leitza\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+      expect(schedulesOf(eventsFor([], [{ type: "mass", text }]))[0]).toMatchObject({ repeatFrequency: "P1M", byDay: "-1SU" });
+    }
+  });
+});
+
+describe("places and funerals", () => {
+  const places = [{ id: "p1", name: "Leitza", googlePlaceId: "ChIJabc" }, { id: "p2", name: "Tanatorio" }];
+  const funeral = (location) => ({ type: "funeral", location, times: ["17:00"], rrule: ["never"], date: ["2027-01-05"] });
+  const feed = (list) => buildEventsFeed({ now, config: config(list, { info: { places } }) }).feed["@graph"];
+  const place = (graph, name) => graph.find((n) => n.name === name && n["@id"].includes("#place-"));
+
+  it("types churches and links their Google id", () => {
+    const graph = feed([mass({ rrule: ["su"] }), funeral("p2"), mass({ location: "Plaza", rrule: ["mo"] })]);
+    expect(place(graph, "Leitza")).toMatchObject({ "@type": "CatholicChurch", sameAs: "https://www.google.com/maps/search/?api=1&query=Leitza&query_place_id=ChIJabc" });
+    expect(place(graph, "Tanatorio")["@type"]).toBe("Place");
+    expect(place(graph, "Tanatorio").sameAs).toBeUndefined();
+    expect(place(graph, "Plaza")["@type"]).toBe("Place");
+  });
+  it("publishes funerals", () => {
+    const event = feed([funeral("p1")]).find((n) => n["@type"] === "Event");
+    expect(event).toMatchObject({ additionalType: "http://www.wikidata.org/entity/Q7361870", startDate: "2027-01-05T17:00:00+01:00" });
+  });
+});
+
 describe("imported calendars", () => {
   const at = (p, d, h = "12") => `${p};TZID=Europe/Madrid:${d}T${h}0000`;
   const ics = (...events) => [{ type: "mass", text: ["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flatMap((lines) => ["BEGIN:VEVENT", "UID:a", ...lines, "SUMMARY:Misa", "LOCATION:Leitza, Navarra", "END:VEVENT"]), "END:VCALENDAR"].join("\r\n") }];
