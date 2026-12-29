@@ -1,10 +1,11 @@
-// events.jsonld: every Mass, adoration and confession as one dated schema.org Event.
+// events.jsonld: Mass, adoration and confession times as schema.org Events.
 // The contract with consumers is docs/EVENTS_FEED.md. Pure module (no I/O).
 //
-// Dates are expanded here instead of publishing recurrence rules, so consumers have
-// nothing to interpret. It reads the raw sources (config + ICS text) because the
-// events built for the website lose "biweekly", "monthly", "yearly", vigils and the
-// start date of a series.
+// Recurring celebrations carry an eventSchedule; single ones a startDate. Only rules
+// a Schedule cannot express are listed date by date. It reads the raw sources (config
+// + ICS text) because the events built for the website lose "biweekly", "monthly",
+// "yearly", vigils and the start date of a series.
+import crypto from "node:crypto";
 import ICAL from "ical.js";
 import { buildDefaultMap, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
 import { buildRules, matches, parseDate, parseTime } from "./ics.js";
@@ -18,6 +19,10 @@ export const TYPE_URI = "https://parroquia.app/ns/event-type#";
 
 const TZ = "Europe/Madrid";
 const DAY_MS = 86400000;
+const DAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const SCHEMA = "https://schema.org/";
+const CHECK_DAYS = 800; // how far ahead an imported rule is compared with its schedule
 const EDITOR_EPOCH = "2020-01-06"; // the editor's anchor for "biweekly" without a date
 const WEEKDAY = /^([+-]?\d)?(mo|tu|we|th|fr|sa|su)$/;
 
@@ -52,7 +57,8 @@ export function nativeDays(e, window, warn = () => {}) {
 
     const start = dates[0];
     if (!start && (has("monthly") || has("yearly"))) warn('"monthly" / "yearly" need a date');
-    if (!start && has("biweekly")) warn('"biweekly" without a date: using the same weeks as the editor');
+    if (!start && has("biweekly") && !weekdays.length) warn('"biweekly" without a weekday or a date: left out');
+    else if (!start && has("biweekly")) warn('"biweekly" without a date: using the same weeks as the editor');
     if (weeks.length && !rules.length) warn("week of the month without a weekday");
     const anchor = start || EDITOR_EPOCH;
 
@@ -62,7 +68,7 @@ export function nativeDays(e, window, warn = () => {}) {
       const activeWeek = !has("biweekly") || Math.round((monday(day) - monday(anchor)) / (7 * DAY_MS)) % 2 === 0;
       const weekly = activeWeek && matches({ y, m, d }, rules);
       // "biweekly" alone repeats on the weekday of its date
-      const fortnight = has("biweekly") && !weekdays.length && activeWeek && new Date(ms(day)).getUTCDay() === new Date(ms(anchor)).getUTCDay();
+      const fortnight = has("biweekly") && start && !weekdays.length && activeWeek && new Date(ms(day)).getUTCDay() === new Date(ms(anchor)).getUTCDay();
       const monthly = has("monthly") && start && day.slice(8) === start.slice(8);
       const yearly = has("yearly") && start && day.slice(5) === start.slice(5);
       if (weekly || fortnight || monthly || yearly) days.add(day);
@@ -71,41 +77,307 @@ export function nativeDays(e, window, warn = () => {}) {
   return [...days].filter((d) => d >= window.from && d <= window.to && !except.has(d)).sort();
 }
 
-/** Occurrences { day, time, vevent } of one ICS feed, with moved / cancelled instances applied. */
-export function icsOccurrences(text, window) {
+const list = (values) => (values.length === 1 ? values[0] : values);
+const weekday = (day) => new Date(ms(day)).getUTCDay();
+const dayUrl = (i) => SCHEMA + DAY_NAMES[i];
+const parts = (day) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return { y, m, d };
+};
+
+/*
+ * An atom is one recurrence with a single byDay value (or none):
+ * { n, unit: "D"|"W"|"M"|"Y", byDay?, byMonthDay?: [], byMonth?: [], startDate?, endDate?, except: Set }
+ * startDate is mandatory when n > 1: it fixes which weeks / months are the active ones.
+ */
+const period = (day, unit) => {
+  const { y, m } = parts(day);
+  if (unit === "D") return ms(day) / DAY_MS;
+  if (unit === "W") return monday(day) / (7 * DAY_MS);
+  return unit === "M" ? y * 12 + m : y;
+};
+const phase = (a, day) => (((Math.round(period(day, a.unit)) % a.n) + a.n) % a.n);
+
+/** Does the atom's rule fire on this day? Exceptions are not considered. */
+function fires(a, day) {
+  if ((a.startDate && day < a.startDate) || (a.endDate && day > a.endDate)) return false;
+  if (a.n > 1 && phase(a, day) !== phase(a, a.startDate)) return false;
+  const date = parts(day);
+  if (a.byMonth && !a.byMonth.includes(date.m)) return false;
+  if (a.byMonthDay && !a.byMonthDay.includes(date.d)) return false;
+  if (!a.byDay) return true;
+  if (a.byDay.startsWith(SCHEMA)) return a.byDay === dayUrl(weekday(day));
+  return matches(date, buildRules([a.byDay]));
+}
+
+function firstFiring(a, from) {
+  for (let i = 0, day = from; i < 1500; i++, day = addDays(day, 1)) if (fires(a, day)) return day;
+  return null;
+}
+
+/**
+ * One native event -> { atoms, dates, except }. `dates` are the single celebrations
+ * that no atom covers. Rules a Schedule cannot express come back as dates only.
+ */
+export function nativeSeries(e, window, warn = () => {}) {
+  const explicit = toArray(e.date).map(toDay).filter(Boolean).sort();
+  const except = new Set(toArray(e.except).map(toDay).filter(Boolean));
+  const tokens = toArray(e.rrule).join(",").toLowerCase().split(",").map((t) => t.trim()).filter((t) => t && t !== "never");
+  const expanded = nativeDays(e, window, warn); // also reports odd tokens
+  const single = (days) => days.filter((d) => d >= window.from && !except.has(d));
+  if (!tokens.length) return { atoms: [], dates: single(explicit), except };
+
+  const has = (t) => tokens.includes(t);
+  const weeks = tokens.filter((t) => /^week[1-5]$/.test(t));
+  const weekdays = tokens.filter((t) => WEEKDAY.test(t) || t === "ve").map((t) => (t === "ve" ? "SA" : t.toUpperCase()));
+  const rules = buildRules(weekdays, weeks);
+  const start = explicit[0];
+
+  if (has("biweekly") && rules.some((r) => r.n !== null)) {
+    warn(`rule too complex for a schedule: dates listed up to ${window.to}`);
+    return { atoms: [], dates: expanded, except };
+  }
+
+  const atoms = [];
+  const push = (rule, from = start) => {
+    const atom = { n: 1, except, ...rule };
+    if (atom.n > 1) atom.startDate = from; // any active week fixes the phase
+    const first = atom.n > 1 || start ? firstFiring(atom, from) : null;
+    // every week / month: one shared start, so weekdays stay together in one schedule
+    if (first) atom.startDate = atom.n > 1 ? first : start;
+    atoms.push(atom);
+  };
+
+  if (has("biweekly")) {
+    const anchor = start || EDITOR_EPOCH;
+    const days = rules.length ? rules.map((r) => DAY_CODES.indexOf(r.day)) : start && !weekdays.length ? [weekday(start)] : [];
+    // one schedule per weekday, each with its own first date: nothing to infer
+    for (const i of days) {
+      const sameWeek = addDays(anchor, ((i + 6) % 7) - ((weekday(anchor) + 6) % 7));
+      push({ n: 2, unit: "W", byDay: dayUrl(i) }, sameWeek < anchor ? addDays(sameWeek, 14) : sameWeek);
+    }
+  } else {
+    for (const r of rules) {
+      if (r.n === null) push({ unit: "W", byDay: dayUrl(DAY_CODES.indexOf(r.day)) });
+      else push({ unit: "M", byDay: `${r.n}${r.day}` });
+    }
+  }
+  if (start && has("monthly")) push({ unit: "M", byMonthDay: [parts(start).d] });
+  if (start && has("yearly")) push({ unit: "Y", byMonth: [parts(start).m], byMonthDay: [parts(start).d] });
+
+  return { atoms, dates: single(explicit).filter((d) => !atoms.some((a) => fires(a, d))), except };
+}
+
+function firstDay(recur, dtstart, when, atom) {
+  const iterator = recur.iterator(dtstart);
+  let next;
+  for (let i = 0; i < 1000 && (next = iterator.next()); i++) {
+    const { day } = when(next);
+    if (fires(atom, day)) return day;
+  }
+  return null;
+}
+
+/** RRULE -> atoms without dates, or null when a Schedule cannot express it. */
+function rruleAtoms(recur, start) {
+  const by = Object.fromEntries(Object.entries(recur.parts).filter(([, v]) => v?.length));
+  const only = (...allowed) => Object.keys(by).every((k) => allowed.includes(k));
+  const n = recur.interval || 1;
+  const days = (by.BYDAY ?? []).map(String);
+  const plain = days.every((d) => /^(MO|TU|WE|TH|FR|SA|SU)$/.test(d));
+  const ordinal = days.length > 0 && days.every((d) => /^[+-]?[1-5](MO|TU|WE|TH|FR|SA|SU)$/.test(d));
+  const url = (code) => dayUrl(DAY_CODES.indexOf(code));
+  const monthDays = by.BYMONTHDAY?.map(Number) ?? [parts(start).d];
+  const validDays = monthDays.every((d) => d > 0);
+  const ordinals = (unit, extra) => days.map((d) => ({ n, unit, byDay: d.replace("+", ""), ...extra }));
+
+  if (recur.freq === "DAILY") {
+    if (only()) return [{ n, unit: "D" }];
+    if (only("BYDAY") && plain && n === 1) return days.map((d) => ({ n, unit: "W", byDay: url(d) }));
+  }
+  if (recur.freq === "WEEKLY" && only("BYDAY") && plain) {
+    return (days.length ? days : [DAY_CODES[weekday(start)]]).map((d) => ({ n, unit: "W", byDay: url(d) }));
+  }
+  if (recur.freq === "MONTHLY") {
+    if (only("BYDAY") && ordinal) return ordinals("M");
+    if (only("BYDAY", "BYSETPOS") && days.length === 1 && plain && by.BYSETPOS?.length === 1 && Math.abs(by.BYSETPOS[0]) <= 5) {
+      return [{ n, unit: "M", byDay: `${by.BYSETPOS[0]}${days[0]}` }];
+    }
+    if (only("BYMONTHDAY") && validDays) return [{ n, unit: "M", byMonthDay: monthDays }];
+  }
+  if (recur.freq === "YEARLY") {
+    const byMonth = by.BYMONTH?.map(Number);
+    if (byMonth && only("BYMONTH", "BYDAY") && ordinal) return ordinals("Y", { byMonth });
+    if (only("BYMONTH", "BYMONTHDAY") && validDays && (byMonth || !by.BYMONTHDAY)) {
+      return [{ n, unit: "Y", byMonth: byMonth ?? [parts(start).m], byMonthDay: monthDays }];
+    }
+  }
+  return null;
+}
+
+/**
+ * One ICS feed -> [{ vevent, atoms, time, dates: [{ day, time }] }], with cancelled and
+ * moved instances turned into exceptions and single celebrations.
+ */
+export function icsSeries(text, window, warn = () => {}) {
   const comp = new ICAL.Component(ICAL.parse(text));
   for (const zone of comp.getAllSubcomponents("vtimezone")) ICAL.TimezoneService.register(zone);
+  const local = (t) => ({ day: `${t.year}-${pad(t.month)}-${pad(t.day)}`, time: t.isDate ? null : `${pad(t.hour)}:${pad(t.minute)}` });
   const when = (t) => {
-    if (t.isDate) return { day: `${t.year}-${pad(t.month)}-${pad(t.day)}`, time: null };
-    if (t.zone?.tzid === "floating") return { day: `${t.year}-${pad(t.month)}-${pad(t.day)}`, time: `${pad(t.hour)}:${pad(t.minute)}` };
+    if (t.isDate || t.zone?.tzid === "floating") return local(t);
     const js = t.toJSDate();
     return { day: madridDay(js), time: madridTime(js) };
   };
-  const key = (uid, t) => `${uid}|${when(t).day}|${when(t).time}`;
+  const cancelled = (v) => String(v.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED";
   const all = comp.getAllSubcomponents("vevent").filter((v) => v.hasProperty("dtstart"));
-  const replaced = new Set(all.filter((v) => v.hasProperty("recurrence-id")).map((v) => key(v.getFirstPropertyValue("uid"), v.getFirstPropertyValue("recurrence-id"))));
+  const uidOf = (v) => v.getFirstPropertyValue("uid");
+
+  const overrides = new Map(); // uid -> replaced days
+  const broken = new Set();
+  for (const v of all.filter((v) => v.hasProperty("recurrence-id"))) {
+    if (v.getFirstProperty("recurrence-id").getParameter("range")) broken.add(uidOf(v));
+    if (!overrides.has(uidOf(v))) overrides.set(uidOf(v), new Set());
+    overrides.get(uidOf(v)).add(when(v.getFirstPropertyValue("recurrence-id")).day);
+  }
 
   const out = [];
-  const add = (vevent, t) => {
-    const o = when(t);
-    if (o.day >= window.from && o.day <= window.to) out.push({ ...o, vevent });
-  };
   for (const vevent of all) {
-    if (String(vevent.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED") continue;
-    const event = new ICAL.Event(vevent, { exceptions: [] });
-    if (vevent.hasProperty("recurrence-id") || !event.isRecurring()) {
-      add(vevent, event.startDate);
+    if (cancelled(vevent)) continue;
+    const name = vevent.getFirstPropertyValue("summary") ?? "";
+    if (broken.has(uidOf(vevent))) {
+      warn(`"${name}" left out: "this and following" changes are not supported`);
       continue;
     }
-    const uid = vevent.getFirstPropertyValue("uid");
-    const iterator = event.iterator();
+    const dtstart = vevent.getFirstPropertyValue("dtstart");
+    const override = vevent.hasProperty("recurrence-id");
+    const rules = override ? [] : vevent.getAllProperties("rrule");
+    const extra = override ? [] : vevent.getAllProperties("rdate").flatMap((p) => p.getValues()).filter((t) => t.year);
+    const except = new Set(override ? [] : vevent.getAllProperties("exdate").flatMap((p) => p.getValues()).map((t) => when(t).day));
+    if (!override) for (const day of overrides.get(uidOf(vevent)) ?? []) except.add(day);
+
+    const series = { vevent, atoms: [], time: when(dtstart).time, dates: [] };
+    const single = (t) => {
+      const o = when(t);
+      if (o.day >= window.from && (override || !except.has(o.day))) series.dates.push(o);
+    };
+    extra.forEach(single);
+    out.push(series);
+    if (!rules.length) {
+      single(dtstart);
+      continue;
+    }
+
+    const recur = rules[0].getFirstValue();
+    const finite = Boolean(recur.count || recur.until);
+    const foreign = !dtstart.isDate && !["floating", TZ].includes(dtstart.zone?.tzid);
+    const occurrences = [];
+    let shifted = false;
+    let time = null;
+    const horizon = addDays(window.from, CHECK_DAYS);
+    let last = null;
+    const iterator = recur.iterator(dtstart);
     let next;
     for (let i = 0; i < 100000 && (next = iterator.next()); i++) {
-      if (when(next).day > window.to) break;
-      if (!replaced.has(key(uid, next))) add(vevent, next);
+      const o = when(next);
+      if (!finite && o.day > horizon) break;
+      last = o.day;
+      if (o.day < window.from || o.day > horizon) continue;
+      occurrences.push(o);
+      // A series kept in another time zone may move when its clocks change and ours don't.
+      time ??= o.time;
+      if (foreign && (o.day !== local(next).day || o.time !== time)) shifted = true;
+    }
+    if (finite && (!last || last < window.from)) continue; // the series is over
+
+    const start = when(dtstart).day;
+    let atoms = rules.length === 1 && !shifted ? rruleAtoms(recur, local(dtstart).day) : null;
+    if (atoms) {
+      atoms = atoms.map((a) => {
+        const atom = { ...a, except, startDate: start };
+        // With an interval, each weekday / ordinal gets its own first date, taken from
+        // the calendar's own dates so that its week start (WKST) is honoured.
+        if (atom.n > 1) atom.startDate = firstDay(recur, dtstart, when, { ...atom, n: 1, startDate: start }) ?? start;
+        if (finite) atom.endDate = last;
+        return atom;
+      });
+      // Safety net: the schedule must give exactly the dates the calendar gives.
+      const real = new Set(occurrences.map((o) => o.day));
+      for (let day = window.from; day <= horizon && atoms; day = addDays(day, 1)) {
+        if (atoms.some((a) => fires(a, day)) !== real.has(day)) atoms = null;
+      }
+    }
+    if (atoms) {
+      series.atoms = atoms;
+      if (foreign && occurrences[0]) series.time = occurrences[0].time;
+    } else {
+      warn(`"${name}": rule too complex for a schedule, dates listed up to ${window.to}`);
+      series.dates.push(...occurrences.filter((o) => o.day <= window.to && !except.has(o.day)));
     }
   }
   return out;
+}
+
+const ruleKey = (a, time) => JSON.stringify([time, a.n, a.unit, a.byDay, a.byMonthDay, a.byMonth, a.n > 1 ? phase(a, a.startDate) : 0]);
+
+/** Joins the same rule coming from two sources, then weekdays that share everything else. */
+function toSchedules(entries, today) {
+  const byRule = new Map();
+  for (const entry of entries) {
+    const key = ruleKey(entry.atom, entry.time);
+    if (!byRule.has(key)) byRule.set(key, []);
+    byRule.get(key).push(entry);
+  }
+
+  const merged = [];
+  for (const same of byRule.values()) {
+    same.sort((a, b) => (a.atom.startDate ?? "").localeCompare(b.atom.startDate ?? ""));
+    const ranges = [];
+    for (const { atom, time } of same) {
+      const prev = ranges.at(-1);
+      const touches = prev && (!prev.endDate || !atom.startDate || atom.startDate <= addDays(prev.endDate, 1));
+      if (!touches) {
+        ranges.push({ time, startDate: atom.startDate, endDate: atom.endDate, atoms: [atom] });
+        continue;
+      }
+      prev.atoms.push(atom);
+      if (!atom.startDate) prev.startDate = undefined;
+      prev.endDate = prev.endDate && atom.endDate ? [prev.endDate, atom.endDate].sort()[1] : undefined;
+    }
+    for (const r of ranges) {
+      // cancelled only if no source still has it on that day
+      const except = [...new Set(r.atoms.flatMap((a) => [...a.except]))].filter(
+        (day) => day >= today && r.atoms.some((a) => fires(a, day)) && !r.atoms.some((a) => fires(a, day) && !a.except.has(day))
+      );
+      merged.push({ rule: r.atoms[0], time: r.time, startDate: r.startDate, endDate: r.endDate, except });
+    }
+  }
+
+  const grouped = new Map();
+  for (const s of merged) {
+    const { n, unit, byDay, byMonthDay, byMonth } = s.rule;
+    const key = JSON.stringify([s.time, n, unit, byMonthDay, byMonth, s.startDate, s.endDate, byDay?.startsWith(SCHEMA), n > 1 && byDay]);
+    const g = grouped.get(byDay ? key : ruleKey(s.rule, s.time));
+    if (g) {
+      g.days.push(byDay);
+      g.except.push(...s.except);
+    } else grouped.set(byDay ? key : ruleKey(s.rule, s.time), { ...s, days: byDay ? [byDay] : [], except: [...s.except] });
+  }
+
+  const order = (d) => (d.startsWith(SCHEMA) ? (DAY_NAMES.indexOf(d.slice(SCHEMA.length)) + 6) % 7 : d);
+  return [...grouped.values()]
+    .map(({ rule, time, startDate, endDate, days, except }) => ({
+      "@type": "Schedule",
+      repeatFrequency: `P${rule.n}${rule.unit}`,
+      byDay: days.length ? list(days.sort((a, b) => (order(a) > order(b) ? 1 : -1))) : undefined,
+      byMonthDay: rule.byMonthDay ? list(rule.byMonthDay) : undefined,
+      byMonth: rule.byMonth ? list(rule.byMonth) : undefined,
+      startDate,
+      endDate,
+      startTime: `${time}:00`,
+      scheduleTimezone: TZ,
+      exceptDate: except.length ? [...new Set(except)].sort() : undefined,
+    }))
+    .sort((a, b) => a.startTime.localeCompare(b.startTime) || JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
 /**
@@ -122,7 +394,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const feedUrl = `${base}/${FEED_FILE}`;
   const defaults = buildDefaultMap(config);
   const places = new Map();
-  const events = new Map();
+  const groups = new Map(); // one per type + place + name + notes + language
 
   const placeRef = (place) => {
     const id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
@@ -139,25 +411,44 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     return id;
   };
 
-  const add = ({ type, name, day, time, place, notes, language }) => {
+  const clockOf = (time) => {
     const t = parseTime(time);
-    if (!t) return warnings.add(`"${name}" (${type}) left out: no valid time ("${time ?? ""}")`);
+    return t ? `${pad(t.h)}:${pad(t.mi)}` : null;
+  };
+
+  // atoms: recurrences at `time`; dates: single celebrations [{ day, time }]
+  const add = ({ type, name, atoms, time, dates, place, notes, language }) => {
+    if (!atoms.length && !dates.length) return;
     if (!place?.name) return warnings.add(`"${name}" (${type}) left out: no location`);
+    const noTime = (value) => warnings.add(`"${name}" (${type}) left out: no valid time ("${value ?? ""}")`);
     const location = placeRef(place);
-    const clock = `${pad(t.h)}:${pad(t.mi)}`;
-    const id = `${feedUrl}#${type}-${location.split("#place-")[1]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`;
-    if (events.has(id)) return; // same service defined twice (e.g. editor and calendar)
-    events.set(id, {
-      "@type": "Event",
-      "@id": id,
-      additionalType: TYPE_URI + type,
-      name,
-      startDate: toIsoWithOffset(day, clock),
-      location: { "@id": location },
-      description: notes || undefined,
-      inLanguage: typeof language === "string" && language ? getCode(language) : undefined,
-      eventStatus: "https://schema.org/EventScheduled",
-    });
+    const lang = typeof language === "string" && language ? getCode(language) : undefined;
+    const extra = notes || lang ? `-${crypto.createHash("sha1").update(JSON.stringify([notes, lang])).digest("hex").slice(0, 8)}` : "";
+    const id = `${feedUrl}#${type}-${location.split("#place-")[1]}-${slugify(name) || encodeURIComponent(name)}${extra}`;
+    if (!groups.has(id)) {
+      const event = {
+        "@type": "Event",
+        "@id": id,
+        additionalType: TYPE_URI + type,
+        name,
+        location: { "@id": location },
+        description: notes || undefined,
+        inLanguage: lang,
+        eventStatus: SCHEMA + "EventScheduled",
+      };
+      groups.set(id, { event, recurring: [], single: new Map() });
+    }
+    const group = groups.get(id);
+    if (atoms.length) {
+      const clock = clockOf(time);
+      if (!clock) noTime(time);
+      else group.recurring.push(...atoms.map((atom) => ({ atom, time: clock })));
+    }
+    for (const d of dates) {
+      const clock = clockOf(d.time);
+      if (!clock) noTime(d.time);
+      else group.single.set(`${d.day}T${clock}`, { day: d.day, clock });
+    }
   };
 
   for (const evt of config.calendar?.events?.list ?? []) {
@@ -166,20 +457,18 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!FEED_TYPES.includes(type)) continue;
     const e = mergeDefaults(evt, defaults[type]);
     const name = e.title || e.summary || defaults[type]?.name || type;
-    const found = nativeDays(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`));
+    const { atoms, dates } = nativeSeries(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`));
     const times = toArray(e.times).join("||").split("||").filter(Boolean);
     const locations = toArray(e.location).filter(Boolean);
-    for (const day of found) {
-      for (const time of times.length ? times : [null]) {
-        for (const location of locations.length ? locations : [null]) {
-          add({ type, name, day, time, place: location && (findPlaceByName(location, config) || findPlace(location, config)), notes: toArray(e.notes || e.description)[0], language: e.language });
-        }
+    for (const time of times.length ? times : [null]) {
+      for (const location of locations.length ? locations : [null]) {
+        add({ type, name, atoms, time, dates: dates.map((day) => ({ day, time })), place: location && (findPlaceByName(location, config) || findPlace(location, config)), notes: toArray(e.notes || e.description)[0], language: e.language });
       }
     }
   }
 
   for (const source of sources) {
-    for (const { day, time, vevent } of icsOccurrences(source.text, window)) {
+    for (const { vevent, atoms, time, dates } of icsSeries(source.text, window, (w) => warnings.add(w))) {
       const summary = String(vevent.getFirstPropertyValue("summary") ?? "");
       const description = String(vevent.getFirstPropertyValue("description") ?? "");
       // Same rule as the website (icsToEvents) for calendars not attached to a type.
@@ -190,13 +479,23 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       const fallback = toArray(d.location)[0];
       const place = findPlaceByName(raw, config) || (raw ? { name: raw } : fallback ? findPlace(fallback, config) : null);
       const name = summary.split(/\s[-–—]\s/)[0].trim() || d.name || type;
-      add({ type, name, day, time, place, notes: description || toArray(d.notes || d.description)[0], language: d.language });
+      add({ type, name, atoms, time, dates, place, notes: description || toArray(d.notes || d.description)[0], language: d.language });
     }
   }
 
-  if (!events.size) return { feed: null, warnings: [...warnings] };
+  const events = [];
+  for (const { event, recurring, single } of groups.values()) {
+    const eventSchedule = toSchedules(recurring, today);
+    if (eventSchedule.length) events.push({ ...event, eventSchedule: list(eventSchedule) });
+    for (const { day, clock } of single.values()) {
+      // already said by a schedule?
+      if (recurring.some((r) => r.time === clock && fires(r.atom, day) && !r.atom.except.has(day))) continue;
+      events.push({ ...event, "@id": `${event["@id"]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`, startDate: toIsoWithOffset(day, clock) });
+    }
+  }
+  if (!events.length) return { feed: null, warnings: [...warnings] };
 
-  const sorted = [...events.values()].sort((a, b) => Date.parse(a.startDate) - Date.parse(b.startDate) || a["@id"].localeCompare(b["@id"]));
+  events.sort((a, b) => a["@id"].localeCompare(b["@id"]));
   const feed = {
     "@context": "https://schema.org",
     "@graph": [
@@ -206,10 +505,9 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         url: feedUrl,
         name: config.info?.title || config.title,
         dateModified: now.toISOString(),
-        temporalCoverage: `${window.from}/${window.to}`,
       },
       ...places.values(),
-      ...sorted,
+      ...events,
     ],
   };
   return { feed: JSON.parse(JSON.stringify(feed)), warnings: [...warnings] };
