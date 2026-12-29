@@ -407,18 +407,20 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   // Listed places holding worship are churches. Free-text locations and places that
   // only hold funerals (a funeral home, a cemetery) stay a plain Place.
   const placeRef = (place, type) => {
+    // The @id stays on the short name, so published ids do not change. The published name is the full one.
     const id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
+    const fullName = String(place.fullName || "").trim() || place.name;
     if (!places.has(id)) {
       const geo = parseGeo(place.geo);
       places.set(id, {
         "@type": "Place",
         "@id": id,
-        name: place.name,
+        name: fullName,
         address: place.address || undefined,
         geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
         // the same link the editor opens for this place
         sameAs: place.googlePlaceId
-          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
+          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullName)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
           : undefined,
       });
     }

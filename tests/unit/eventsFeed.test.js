@@ -151,6 +151,14 @@ describe("places and funerals", () => {
     expect(place(graph, "Tanatorio").sameAs).toBeUndefined();
     expect(place(graph, "Plaza")["@type"]).toBe("Place");
   });
+  it("publishes the full name of a place, keeping its id on the short name", () => {
+    const named = [{ id: "p1", name: "Leitza", fullName: "Parroquia de San Miguel Arcángel", googlePlaceId: "ChIJabc" }];
+    const graph = buildEventsFeed({ now, config: config([mass({ rrule: ["su"] })], { info: { places: named } }) }).feed["@graph"];
+    const place = graph.find((n) => n["@id"].includes("#place-"));
+    expect(place["@id"]).toBe("https://ex.test/events.jsonld#place-leitza");
+    expect(place.name).toBe("Parroquia de San Miguel Arcángel");
+    expect(place.sameAs).toContain(`query=${encodeURIComponent("Parroquia de San Miguel Arcángel")}&query_place_id=ChIJabc`);
+  });
   it("publishes funerals", () => {
     const event = feed([funeral("p1")]).find((n) => n["@type"] === "Event");
     expect(event).toMatchObject({ additionalType: "http://www.wikidata.org/entity/Q7361870", startDate: "2027-01-05T17:00:00+01:00" });
