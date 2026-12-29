@@ -1,6 +1,6 @@
 # Events feed (`/events.jsonld`)
 
-Mass, adoration and confession times of one site, as [schema.org](https://schema.org) JSON-LD.
+Mass, adoration, confession and funeral times of one site, as [schema.org](https://schema.org) JSON-LD.
 
 ## Events
 `additionalType` is exactly one of these [Wikidata](https://www.wikidata.org) items:
@@ -10,8 +10,11 @@ Mass, adoration and confession times of one site, as [schema.org](https://schema
 | Mass | `http://www.wikidata.org/entity/Q132612` |
 | Eucharistic adoration | `http://www.wikidata.org/entity/Q1059575` |
 | Confession | `http://www.wikidata.org/entity/Q14955083` |
+| Funeral | `http://www.wikidata.org/entity/Q7361870` |
 
-`location` is the `@id` of a `Place` in the same `@graph`; `address` and `geo` are present when known.
+`location` is the `@id` of a place in the same `@graph`. Its `@type` is `CatholicChurch`, or `Place` when we
+cannot tell it is a church. `address`, `geo` and `sameAs` (the Google Maps link, with its place id) are
+present when known.
 
 An `Event` is one of two things:
 - **Recurring**: has `eventSchedule` (one `Schedule` or a list), and no `startDate`.
