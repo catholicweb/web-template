@@ -37,6 +37,8 @@ export default defineConfig(async () => {
       ["link", { rel: "preconnect", href: new URL(DATA_BASE).origin, crossorigin: "" }],
       // css preloads (fonts)
       ...preloads,
+      // Mass / adoration / confession times as JSON-LD (docs/EVENTS_FEED.md)
+      ["link", { rel: "alternate", type: "application/ld+json", href: "/events.jsonld" }],
       // Manifest and icons
       ["link", { rel: "icon", href: "/favicon.ico", type: "image/x-icon" }],
       ["link", { rel: "icon", href: `/favicon.png`, type: "image/png" }],

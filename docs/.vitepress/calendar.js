@@ -3,6 +3,7 @@ import { read, write, fs, path } from "./node_utils.js";
 import { formatWeekdays } from "./utils.js";
 import { buildEvents, buildDefaultMap, buildTypeTitles, sortEvents, toArray, typeCalendars, normalizeCalendarUrl, findPlace, findPlaceByName } from "./calendar-core.js";
 import { buildICS } from "./ics.js";
+import { buildEventsFeed, FEED_FILE } from "./eventsFeed.js";
 
 const TZ = "Europe/Madrid"; // same zone ics.js and the rest of the site use
 const FETCH_TIMEOUT_MS = 20_000;
@@ -24,6 +25,21 @@ function exportCalendar(events, config = {}) {
     console.log(`→ ${file}`);
   } catch (e) {
     console.error("Unable to export calendar.ics", e); // never break the build over the ICS
+  }
+}
+
+// Mass / adoration / confession times for third parties (docs/EVENTS_FEED.md).
+function exportEventsFeed(config, { sources, failed }) {
+  const file = `./docs/public/${FEED_FILE}`;
+  fs.rmSync(file, { force: true });
+  // An incomplete list would read as "no Mass that day": better to publish nothing.
+  if (failed) return console.error(`events feed: a calendar could not be read, ${FEED_FILE} not published`);
+  try {
+    const { feed, warnings } = buildEventsFeed({ config, sources });
+    warnings.forEach((w) => console.warn(`events feed: ${w}`));
+    if (feed) write(file, feed);
+  } catch (e) {
+    console.error(`events feed: ${FEED_FILE} not published`, e);
   }
 }
 
@@ -223,14 +239,18 @@ async function fetchICS(url) {
   return text;
 }
 
-async function importFeed(url, options) {
+// `sources` collects the raw feeds for events.jsonld; `failed` marks it as incomplete.
+async function importFeed(url, options, status) {
   const host = new URL(url).host;
   try {
-    const events = icsToEvents(await fetchICS(url), options);
+    const text = await fetchICS(url);
+    const events = icsToEvents(text, options);
+    status.sources.push({ text, type: options.type, inferType: options.inferType });
     console.log(`calendar: ${host} -> ${events.length} upcoming events` + (options.type ? ` (type "${options.type}")` : ""));
     return events;
   } catch (error) {
     console.error(`calendar: could not import ${host}: ${error.message}`);
+    status.failed = true;
     return [];
   }
 }
@@ -243,11 +263,16 @@ export async function fetchCalendar() {
 
   /* Calendars attached to an event type: every event in them is of that type. */
   const used = new Set();
+  const status = { sources: [], failed: false };
+  // A mistyped calendar address is dropped silently by typeCalendars: that is missing data too.
+  for (const t of config["event-types"]?.list ?? []) {
+    if (toArray(t?.calendar).some((u) => String(u ?? "").trim() && !normalizeCalendarUrl(u))) status.failed = true;
+  }
   for (const { key, urls } of typeCalendars(config)) {
     for (const url of urls) {
       if (used.has(url)) continue;
       used.add(url);
-      events.push(...(await importFeed(url, { type: key, config })));
+      events.push(...(await importFeed(url, { type: key, config }, status)));
     }
   }
 
@@ -256,15 +281,17 @@ export async function fetchCalendar() {
     const url = normalizeCalendarUrl(raw);
     if (!url) {
       console.error("calendar: ignoring an invalid calendar url");
+      status.failed = true;
       continue;
     }
     if (used.has(url)) continue; // already imported through an event type
     used.add(url);
-    events.push(...(await importFeed(url, { inferType: true, config })));
+    events.push(...(await importFeed(url, { inferType: true, config }, status)));
   }
 
   const sorted = sortEvents(events);
   exportCalendar(sorted, config);
+  exportEventsFeed(config, status);
   console.log("Events parsed ", sorted?.length);
   return sorted;
 }

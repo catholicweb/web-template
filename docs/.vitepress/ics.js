@@ -63,7 +63,7 @@ export function buildRules(byday = [], byweek = []) {
   return rules;
 }
 
-function matches(date, rules) {
+export function matches(date, rules) {
   const day = DAY_CODES[utc(date).getUTCDay()];
   const nth = Math.ceil(date.d / 7);
   const fromEnd = Math.ceil((daysInMonth(date) - date.d + 1) / 7);

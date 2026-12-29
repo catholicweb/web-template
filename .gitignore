@@ -4,6 +4,7 @@ docs/public/*.json
 docs/public/*.png
 docs/public/instagram/
 docs/public/calendar.ics
+docs/public/events.jsonld
 docs/.vitepress/theme/style.css
 docs/.vitepress/cache
 docs/.vitepress/dist

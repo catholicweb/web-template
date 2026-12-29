@@ -1,0 +1,168 @@
+import { describe, it, expect } from "vitest";
+import { buildEventsFeed, nativeDays, nativeSeries, TYPE_URI } from "../../docs/.vitepress/eventsFeed.js";
+
+const now = new Date("2026-12-29T12:00:00Z");
+const window = { from: "2027-01-01", to: "2027-02-28" };
+const config = (list, extra = {}) => ({
+  dev: { siteurl: "https://ex.test/" },
+  info: { title: "P", places: [{ id: "p1", name: "Leitza", geo: "43.0,-1.9", address: "Plaza 1" }] },
+  calendar: { events: { list } },
+  ...extra,
+});
+const eventsOf = (r) => (r.feed?.["@graph"] ?? []).filter((n) => n["@type"] === "Event");
+const mass = (o) => ({ type: "mass", title: "Misa", location: "p1", times: ["12:00"], ...o });
+const days = (o) => nativeDays(o, window);
+
+describe("nativeDays", () => {
+  it("weekly, with exceptions in both date formats", () => {
+    expect(days({ rrule: ["su"], except: ["03/01/2027", "2027-01-10"] }).slice(0, 2)).toEqual(["2027-01-17", "2027-01-24"]);
+  });
+  it("week of the month and last weekday", () => {
+    expect(days({ rrule: ["sa", "week1"] })).toEqual(["2027-01-02", "2027-02-06"]);
+    expect(days({ rrule: ["-1fr"] })).toEqual(["2027-01-29", "2027-02-26"]);
+  });
+  it("biweekly keeps its parity from a past start date", () => {
+    expect(days({ rrule: ["su", "biweekly"], date: ["2026-12-13"] }).slice(0, 2)).toEqual(["2027-01-10", "2027-01-24"]);
+  });
+  it("monthly and yearly use the start date", () => {
+    expect(days({ rrule: ["monthly"], date: ["2026-11-15"] })).toEqual(["2027-01-15", "2027-02-15"]);
+    expect(days({ rrule: ["yearly"], date: ["2025-02-02"] })).toEqual(["2027-02-02"]);
+  });
+  it("does not start before the first date; one-off dates are kept", () => {
+    expect(days({ rrule: ["su"], date: ["2027-02-21"] })).toEqual(["2027-02-21", "2027-02-28"]);
+    expect(days({ rrule: ["never"], date: ["06/01/2027"] })).toEqual(["2027-01-06"]);
+  });
+  it("vigil means Saturday", () => {
+    expect(days({ rrule: ["ve"] })[0]).toBe("2027-01-02");
+  });
+});
+
+const eventsFor = (list, sources = []) => eventsOf(buildEventsFeed({ now, config: config(list), sources }));
+const schedulesOf = (events) => events.flatMap((e) => [e.eventSchedule ?? []].flat());
+const S = (d) => `https://schema.org/${d}`;
+const scheduleFor = (o) => schedulesOf(eventsFor([mass(o)]));
+
+// An independent reader of the published schedules, as a consumer would write it.
+function expand(schedules) {
+  const out = [];
+  const utc = (d) => Date.parse(`${d}T00:00:00Z`);
+  const week = (d) => Math.floor((utc(d) / 86400000 + 3) / 7);
+  for (let t = utc(window.from); t <= utc(window.to); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    const date = new Date(t);
+    const dom = date.getUTCDate();
+    const code = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][date.getUTCDay()];
+    const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    const hit = schedules.some((s) => {
+      if (s.startDate && day < s.startDate) return false;
+      if (s.repeatFrequency === "P2W" && (week(day) - week(s.startDate)) % 2 !== 0) return false;
+      if (s.byMonthDay) return s.byMonthDay === dom;
+      return [s.byDay].flat().some((b) => {
+        if (b.startsWith("https")) return b.endsWith(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][date.getUTCDay()]);
+        const n = parseInt(b, 10);
+        return b.endsWith(code) && (n > 0 ? Math.ceil(dom / 7) === n : Math.ceil((last - dom + 1) / 7) === -n);
+      });
+    });
+    if (hit) out.push(day);
+  }
+  return out;
+}
+
+describe("schedules from the editor", () => {
+  it("lists weekdays in one schedule, without dates", () => {
+    const [e] = eventsFor([mass({ rrule: ["fr", "mo", "tu"] })]);
+    expect(e.startDate).toBeUndefined();
+    expect(e.eventSchedule).toEqual({ "@type": "Schedule", repeatFrequency: "P1W", byDay: [S("Monday"), S("Tuesday"), S("Friday")], startTime: "12:00:00", scheduleTimezone: "Europe/Madrid" });
+  });
+  it("uses BYDAY notation for ordinals", () => {
+    expect(scheduleFor({ rrule: ["mo", "week2"] })[0]).toMatchObject({ repeatFrequency: "P1M", byDay: "2MO" });
+    expect(scheduleFor({ rrule: ["fr", "week1", "week3"] })[0].byDay).toEqual(["1FR", "3FR"]);
+    expect(scheduleFor({ rrule: ["-1fr"] })[0]).toMatchObject({ repeatFrequency: "P1M", byDay: "-1FR" });
+    expect(scheduleFor({ rrule: ["-1fr"] })[0].byMonthWeek).toBeUndefined();
+  });
+  it("gives each biweekly weekday its own first date", () => {
+    const s = scheduleFor({ rrule: ["su", "mo", "biweekly"], date: ["2026-12-13"] });
+    expect(s.map((x) => [x.repeatFrequency, x.byDay, x.startDate])).toEqual(expect.arrayContaining([["P2W", S("Sunday"), "2026-12-13"], ["P2W", S("Monday"), "2026-12-21"]]));
+  });
+  it("monthly and yearly", () => {
+    expect(scheduleFor({ rrule: ["monthly"], date: ["2026-11-15"] })[0]).toMatchObject({ repeatFrequency: "P1M", byMonthDay: 15 });
+    expect(scheduleFor({ rrule: ["yearly"], date: ["2025-02-02"] })[0]).toMatchObject({ repeatFrequency: "P1Y", byMonth: 2, byMonthDay: 2 });
+  });
+  it("keeps only upcoming cancellations that the rule would hit", () => {
+    expect(scheduleFor({ rrule: ["su"], except: ["2020-01-05", "03/01/2027", "2027-01-04"] })[0].exceptDate).toEqual(["2027-01-03"]);
+  });
+  it("publishes one-off dates as single events", () => {
+    const events = eventsFor([mass({ rrule: ["su"], date: ["2027-01-03", "2027-01-06"] })]);
+    expect(events.filter((e) => e.startDate).map((e) => e.startDate)).toEqual(["2027-01-06T12:00:00+01:00"]);
+  });
+  it("schedules say the same dates as the day-by-day expansion", () => {
+    for (const o of [{ rrule: ["sa", "week1"] }, { rrule: ["-1fr"] }, { rrule: ["su", "biweekly"] }, { rrule: ["monthly"], date: ["2026-12-31"] }]) {
+      const [event] = eventsFor([mass(o)]);
+      expect(nativeSeries(o, window).atoms.length).toBeGreaterThan(0);
+      expect(expand([event.eventSchedule].flat())).toEqual(nativeDays(o, window));
+    }
+  });
+});
+
+describe("the whole feed", () => {
+  it("groups a church's times under one event and publishes only the three types", () => {
+    const events = eventsFor([
+      mass({ rrule: ["su"], times: ["10:00", "12.00"] }),
+      mass({ rrule: ["su"] }),
+      { type: "adoration", location: "p1", times: ["19:00"], rrule: ["th"] },
+      { type: "confessions", location: "p1", times: ["18:00"], rrule: ["sa"] },
+      { type: "group", location: "p1", times: ["18:00"], rrule: ["sa"] },
+    ]);
+    expect(events.map((e) => e.additionalType).sort()).toEqual(["adoration", "confessions", "mass"].map((t) => TYPE_URI + t));
+    expect(schedulesOf(events.filter((e) => e.additionalType.endsWith("mass"))).map((s) => s.startTime)).toEqual(["10:00:00", "12:00:00"]);
+  });
+  it("leaves out and reports what has no time or no place", () => {
+    const r = buildEventsFeed({ now, config: config([mass({ times: [], rrule: ["su"] }), mass({ location: "", rrule: ["mo"] })]) });
+    expect(r.feed).toBeNull();
+    expect(r.warnings).toHaveLength(2);
+  });
+});
+
+describe("imported calendars", () => {
+  const at = (p, d, h = "12") => `${p};TZID=Europe/Madrid:${d}T${h}0000`;
+  const ics = (...events) => [{ type: "mass", text: ["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flatMap((lines) => ["BEGIN:VEVENT", "UID:a", ...lines, "SUMMARY:Misa", "LOCATION:Leitza, Navarra", "END:VEVENT"]), "END:VCALENDAR"].join("\r\n") }];
+  const one = (start, rule) => eventsFor([], ics([at("DTSTART", start), `RRULE:${rule}`]));
+
+  it("keeps interval, end, cancellations and moves", () => {
+    const events = eventsFor([], ics(
+      [at("DTSTART", "20270103"), "RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20270228T230000Z", at("EXDATE", "20270117")],
+      [at("RECURRENCE-ID", "20270131"), at("DTSTART", "20270131", "13")],
+      [at("RECURRENCE-ID", "20270214"), at("DTSTART", "20270214"), "STATUS:CANCELLED"],
+    ));
+    expect(schedulesOf(events)[0]).toMatchObject({ repeatFrequency: "P2W", byDay: S("Sunday"), startDate: "2027-01-03", endDate: "2027-02-28", exceptDate: ["2027-01-17", "2027-01-31", "2027-02-14"] });
+    expect(events.filter((e) => e.startDate).map((e) => e.startDate)).toEqual(["2027-01-31T13:00:00+01:00"]);
+  });
+  it("turns COUNT into an end date and drops finished series", () => {
+    expect(schedulesOf(one("20270104", "FREQ=WEEKLY;COUNT=3"))[0].endDate).toBe("2027-01-18");
+    expect(one("20260105", "FREQ=WEEKLY;COUNT=3")).toEqual([]);
+  });
+  it("second Monday, written either way", () => {
+    for (const rule of ["FREQ=MONTHLY;BYDAY=2MO", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2"]) {
+      expect(schedulesOf(one("20270111", rule))[0]).toMatchObject({ repeatFrequency: "P1M", byDay: "2MO" });
+    }
+  });
+  it("keeps Monday to Friday in one schedule", () => {
+    const s = schedulesOf(one("20270104", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"));
+    expect(s).toHaveLength(1);
+    expect(s[0].byDay).toHaveLength(5);
+    expect(scheduleFor({ rrule: ["mo", "tu"], date: ["2027-01-04"] })).toHaveLength(1);
+  });
+  it("lists dates for a UTC series, whose local time moves with the clocks", () => {
+    const events = eventsFor([], ics(["DTSTART:20270103T110000Z", "RRULE:FREQ=WEEKLY"]));
+    expect(events.every((e) => e.startDate && !e.eventSchedule)).toBe(true);
+  });
+  it("lists dates when no schedule can say it", () => {
+    const events = one("20270129", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
+    expect(events.every((e) => e.startDate && !e.eventSchedule)).toBe(true);
+    expect(events.map((e) => e.startDate.slice(0, 10)).sort().slice(0, 2)).toEqual(["2027-01-29", "2027-02-26"]);
+  });
+  it("does not repeat what the editor already says", () => {
+    const events = eventsFor([mass({ location: "p1", rrule: ["su"] })], ics([at("DTSTART", "20270103"), "RRULE:FREQ=WEEKLY"]));
+    expect(schedulesOf(events)).toHaveLength(1);
+  });
+});
