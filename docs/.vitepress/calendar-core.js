@@ -61,6 +61,11 @@ export function parseDateToISO(dateStr) {
   return dateStr.split("/").toReversed().join("-");
 }
 
+// An event merged over its type's defaults (the event wins, empty fields don't).
+export function mergeDefaults(evt, defaults = {}) {
+  return { ...defaults, ...Object.fromEntries(Object.entries(evt).filter(([, v]) => !isEmptyOverride(v))) };
+}
+
 function isEmptyOverride(v) {
   return ( v === '' || (Array.isArray(v) && (v.length === 0 || (v.length === 1 && v[0] === ''))) );
 }
@@ -208,9 +213,7 @@ export function buildEvents(config, now = new Date()) {
 
     // Merge defaults with the explicit event fields (event wins).
     const defaults_ = defaultMap[type] || {};
-    // prefer default value than event fields set to empty
-    const filtered = Object.fromEntries(Object.entries(evt).filter(([, v]) => !isEmptyOverride(v)));
-    const e = { ...defaults_, ...filtered };
+    const e = mergeDefaults(evt, defaults_);
 
     // Filter out past events (events with no date, and periodic events are unfiltered by design)
     let dates = toArray(e.date).map((d) => parseDateToISO(d)).filter(Boolean);
