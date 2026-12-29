@@ -3,7 +3,14 @@
 Mass, adoration and confession times of one site, as [schema.org](https://schema.org) JSON-LD.
 
 ## Events
-`additionalType` is exactly one of `https://parroquia.app/ns/event-type#mass`, `…#adoration` or `…#confessions`.
+`additionalType` is exactly one of these [Wikidata](https://www.wikidata.org) items:
+
+| Celebration | `additionalType` |
+| --- | --- |
+| Mass | `https://www.wikidata.org/wiki/Q132612` |
+| Eucharistic adoration | `https://www.wikidata.org/wiki/Q1059575` |
+| Confession | `https://www.wikidata.org/wiki/Q183959` |
+
 `location` is the `@id` of a `Place` in the same `@graph`; `address` and `geo` are present when known.
 
 An `Event` is one of two things:
