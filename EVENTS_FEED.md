@@ -20,6 +20,12 @@ An `Event` is one of two things:
 - **Recurring**: has `eventSchedule` (one `Schedule` or a list), and no `startDate`.
 - **Single**: has `startDate` (local time with offset) and no `eventSchedule`. It adds to any recurring event.
 
+## Places
+**Every place of the site is listed in the `@graph`, also those with no celebration**: a place that no `Event`
+points to has no Mass, adoration, confession or funeral scheduled. Such a place is a plain `Place`, because
+nothing tells us what kind of building it is. A site whose calendar was never set up publishes no feed at
+all (that says nothing about its places), and neither does one where a celebration had to be left out.
+
 ## Schedules
 All times are `Europe/Madrid`. No end time is published.
 

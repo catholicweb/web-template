@@ -7,10 +7,10 @@
 // "yearly", vigils and the start date of a series.
 import crypto from "node:crypto";
 import ICAL from "ical.js";
-import { buildDefaultMap, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
+import { buildDefaultMap, buildTypeTitles, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
 import { buildRules, matches, parseDate, parseTime } from "./ics.js";
 import { toIsoWithOffset, parseGeo } from "./seo.js";
-import { slugify, getCode } from "./utils.js";
+import { slugify } from "./utils.js";
 
 export const FEED_FILE = "events.jsonld";
 export const FEED_DAYS = 90;
@@ -31,6 +31,25 @@ const SCHEMA = "https://schema.org/";
 const CHECK_DAYS = 800; // how far ahead an imported rule is compared with its schedule
 const EDITOR_EPOCH = "2020-01-06"; // the editor's anchor for "biweekly" without a date
 const WEEKDAY = /^([+-]?\d)?(mo|tu|we|th|fr|sa|su)$/;
+
+// Language names (as the editor lets people type them) -> BCP 47. Never guess from the first two letters:
+// "Gallego" would be "ga" (Irish) and "Portugués" "po".
+const LANGUAGES = {
+  espanol: "es", castellano: "es", spanish: "es", euskara: "eu", euskera: "eu", vasco: "eu", basque: "eu",
+  ingles: "en", english: "en", frances: "fr", francais: "fr", french: "fr", aleman: "de", deutsch: "de", german: "de",
+  italiano: "it", italian: "it", portugues: "pt", portuguese: "pt", catalan: "ca", catala: "ca", gallego: "gl", galego: "gl",
+  latin: "la", polaco: "pl", polish: "pl", rumano: "ro", romanian: "ro", ucraniano: "uk", ukrainian: "uk", arabe: "ar", arabic: "ar",
+};
+const CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+/** "Español:es" | "es" | "Gallego" -> BCP 47 code, or undefined when it cannot be told. */
+export function languageCode(language) {
+  if (typeof language !== "string" || !language.trim()) return undefined;
+  const [label, code] = language.split(":").map((x) => x.trim());
+  if (code && CODE.test(code)) return code;
+  const folded = label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return LANGUAGES[folded] || (CODE.test(label) ? label : undefined);
+}
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // not localeCompare: the order must not depend on the machine's ICU
 
 const pad = (n) => String(n).padStart(2, "0");
 const isoDay = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
@@ -375,7 +394,7 @@ function toSchedules(entries, today) {
     .map(({ rule, time, startDate, endDate, days, except }) => ({
       "@type": "Schedule",
       repeatFrequency: `P${rule.n}${rule.unit}`,
-      byDay: days.length ? list(days.sort((a, b) => (order(a) > order(b) ? 1 : -1))) : undefined,
+      byDay: days.length ? list(days.sort((a, b) => cmp(order(a), order(b)))) : undefined,
       byMonthDay: rule.byMonthDay ? list(rule.byMonthDay) : undefined,
       byMonth: rule.byMonth ? list(rule.byMonth) : undefined,
       startDate,
@@ -384,7 +403,7 @@ function toSchedules(entries, today) {
       scheduleTimezone: TZ,
       exceptDate: except.length ? [...new Set(except)].sort() : undefined,
     }))
-    .sort((a, b) => a.startTime.localeCompare(b.startTime) || JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    .sort((a, b) => cmp(a.startTime, b.startTime) || cmp(JSON.stringify(a), JSON.stringify(b)));
 }
 
 /**
@@ -403,14 +422,21 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const places = new Map();
   const groups = new Map(); // one per type + place + name + notes + language
 
-  const listed = new Set(config.info?.places ?? []);
-  // Listed places holding worship are churches. Free-text locations and places that
-  // only hold funerals (a funeral home, a cemetery) stay a plain Place.
+  const typeTitles = buildTypeTitles(config);
+  const listed = new Set((config.info?.places ?? []).filter((p) => p?.name));
+  const placeIds = new Map(); // listed place (object) or "free:<name>" -> @id
+  // Listed places holding worship are churches. Free-text locations, places that only hold
+  // funerals (a funeral home, a cemetery) and places with no celebration at all (we cannot tell
+  // what they are) stay a plain Place.
   const placeRef = (place, type) => {
-    // The @id stays on the short name, so published ids do not change. The published name is the full one.
-    const id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
-    const fullName = String(place.fullName || "").trim() || place.name;
-    if (!places.has(id)) {
+    const key = listed.has(place) ? place : `free:${place.name}`;
+    if (!placeIds.has(key)) {
+      // The @id stays on the short name, so published ids do not change. The published name is the full one.
+      let id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
+      // Two places whose names make the same slug ("San Pedro", "San  Pedro!") are still two places.
+      if (places.has(id)) id += `-${crypto.createHash("sha1").update(String(place.id ?? place.name)).digest("hex").slice(0, 6)}`;
+      placeIds.set(key, id);
+      const fullName = String(place.fullName || "").trim() || place.name;
       const geo = parseGeo(place.geo);
       places.set(id, {
         "@type": "Place",
@@ -424,8 +450,18 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
           : undefined,
       });
     }
-    if (listed.has(place) && type !== "funeral") places.get(id)["@type"] = "CatholicChurch";
+    const id = placeIds.get(key);
+    if (type && type !== "funeral" && listed.has(place)) places.get(id)["@type"] = "CatholicChurch";
     return id;
+  };
+  // Every listed place is published, in the order of the list (which settles clashing ids),
+  // also when it has no celebration: "nothing is celebrated here" is information too.
+  for (const place of listed) placeRef(place);
+
+  // A location that is not in the list of places (free text, or the id of a deleted place) has no address or coordinates.
+  const unlisted = (place, where) => {
+    if (!listed.has(place)) warnings.add(`${where}: location "${place.name}" is not a listed place, published without address or coordinates`);
+    return place;
   };
 
   const clockOf = (time) => {
@@ -439,7 +475,8 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!place?.name) return warnings.add(`"${name}" (${type}) left out: no location`);
     const noTime = (value) => warnings.add(`"${name}" (${type}) left out: no valid time ("${value ?? ""}")`);
     const location = placeRef(place, type);
-    const lang = typeof language === "string" && language ? getCode(language) : undefined;
+    const lang = languageCode(language);
+    if (language && !lang) warnings.add(`"${name}" (${type}): language "${language}" is not a known language, left unspecified`);
     const extra = notes || lang ? `-${crypto.createHash("sha1").update(JSON.stringify([notes, lang])).digest("hex").slice(0, 8)}` : "";
     const id = `${feedUrl}#${type}-${location.split("#place-")[1]}-${slugify(name) || encodeURIComponent(name)}${extra}`;
     if (!groups.has(id)) {
@@ -473,13 +510,13 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     const type = String(evt.type || "").toLowerCase().trim();
     if (!FEED_TYPES.includes(type)) continue;
     const e = mergeDefaults(evt, defaults[type]);
-    const name = e.title || e.summary || defaults[type]?.name || type;
+    const name = e.title || e.summary || defaults[type]?.name || typeTitles[type] || type;
     const { atoms, dates } = nativeSeries(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`));
     const times = toArray(e.times).join("||").split("||").filter(Boolean);
     const locations = toArray(e.location).filter(Boolean);
     for (const time of times.length ? times : [null]) {
       for (const location of locations.length ? locations : [null]) {
-        add({ type, name, atoms, time, dates: dates.map((day) => ({ day, time })), place: location && (findPlaceByName(location, config) || findPlace(location, config)), notes: toArray(e.notes || e.description)[0], language: e.language });
+        add({ type, name, atoms, time, dates: dates.map((day) => ({ day, time })), place: location && unlisted(findPlaceByName(location, config) || findPlace(location, config), `"${name}" (${type})`), notes: toArray(e.notes || e.description)[0], language: e.language });
       }
     }
   }
@@ -494,8 +531,8 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       const d = defaults[type] || {};
       const raw = String(vevent.getFirstPropertyValue("location") ?? "").split(",")[0].trim();
       const fallback = toArray(d.location)[0];
-      const place = findPlaceByName(raw, config) || (raw ? { name: raw } : fallback ? findPlace(fallback, config) : null);
-      const name = summary.split(/\s[-–—]\s/)[0].trim() || d.name || type;
+      const place = findPlaceByName(raw, config) || (raw ? unlisted({ name: raw }, `"${summary}" (${type})`) : fallback ? findPlace(fallback, config) : null);
+      const name = summary.split(/\s[-–—]\s/)[0].trim() || d.name || typeTitles[type] || type;
       add({ type, name, atoms, time, dates, place, notes: description || toArray(d.notes || d.description)[0], language: d.language });
     }
   }
@@ -510,9 +547,13 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       events.push({ ...event, "@id": `${event["@id"]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`, startDate: toIsoWithOffset(day, clock) });
     }
   }
-  if (!events.length) return { feed: null, warnings: [...warnings] };
+  // With no celebration at all, the places alone are still published (they are the listing), unless nothing
+  // was ever set up or something was left out: then "nothing is celebrated" would not be true.
+  const configured = (config.calendar?.events?.list ?? []).length > 0 || sources.length > 0;
+  const leftOut = [...warnings].some((w) => w.includes("left out"));
+  if (!events.length && !(places.size && configured && !leftOut)) return { feed: null, warnings: [...warnings] };
 
-  events.sort((a, b) => a["@id"].localeCompare(b["@id"]));
+  events.sort((a, b) => cmp(a["@id"], b["@id"]));
   const feed = {
     "@context": "https://schema.org",
     "@graph": [

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildEventsFeed, nativeDays, nativeSeries, TYPE_URIS } from "../../docs/.vitepress/eventsFeed.js";
+import { buildEventsFeed, languageCode, nativeDays, nativeSeries, TYPE_URIS } from "../../docs/.vitepress/eventsFeed.js";
 
 const now = new Date("2026-12-29T12:00:00Z");
 const window = { from: "2027-01-01", to: "2027-02-28" };
@@ -206,5 +206,66 @@ describe("imported calendars", () => {
   it("does not repeat what the editor already says", () => {
     const events = eventsFor([mass({ location: "p1", rrule: ["su"] })], ics([at("DTSTART", "20270103"), "RRULE:FREQ=WEEKLY"]));
     expect(schedulesOf(events)).toHaveLength(1);
+  });
+});
+
+describe("the listing of places", () => {
+  const places = [
+    { id: "a1", name: "Leitza", geo: "43.0,-1.9" },
+    { id: "a2", name: "Betelu", geo: "42.9,-1.4", address: "Calle 2" },
+    { id: "a3", name: "San Pedro" },
+    { id: "a4", name: "San  Pedro!" }, // same slug as a3
+    { id: "a5", name: "Tanatorio" },
+  ];
+  const m = (o) => mass({ location: "a1", ...o });
+  const build = (list, extra = {}) => buildEventsFeed({ now, config: config(list, { info: { places }, ...extra }) });
+  const graphOf = (r) => r.feed["@graph"];
+  const placesOf = (r) => graphOf(r).filter((n) => n["@id"].includes("#place-"));
+
+  it("publishes every listed place, also those with no celebration", () => {
+    const r = build([m({ rrule: ["su"] })]);
+    expect(placesOf(r).map((p) => p.name)).toEqual(["Leitza", "Betelu", "San Pedro", "San  Pedro!", "Tanatorio"]);
+    expect(placesOf(r).find((p) => p.name === "Betelu")).toMatchObject({ "@type": "Place", address: "Calle 2", geo: { latitude: 42.9, longitude: -1.4 } });
+    expect(placesOf(r).find((p) => p.name === "Leitza")["@type"]).toBe("CatholicChurch");
+  });
+  it("publishes the places alone when there are no upcoming celebrations, once the calendar is set up", () => {
+    const r = build([m({ rrule: ["never"], date: ["2020-01-05"] })]);
+    expect(placesOf(r)).toHaveLength(5);
+    expect(eventsOf(r)).toEqual([]);
+  });
+  it("publishes nothing when no calendar was ever set up, or when something was left out", () => {
+    expect(build([]).feed).toBeNull();
+    expect(build([m({ times: [], rrule: ["su"] })]).feed).toBeNull();
+  });
+  it("keeps two places with the same slug apart", () => {
+    const r = build([mass({ location: "a3", rrule: ["su"], times: ["10:00"] }), mass({ location: "a4", rrule: ["su"], times: ["11:00"] })]);
+    const [first, second] = placesOf(r).filter((p) => p.name.startsWith("San"));
+    expect(first["@id"]).not.toBe(second["@id"]);
+    expect(first["@id"]).toBe("https://ex.test/events.jsonld#place-san-pedro");
+    const at = (id) => eventsOf(r).find((e) => e.location["@id"] === id).eventSchedule.startTime;
+    expect(at(first["@id"])).toBe("10:00:00");
+    expect(at(second["@id"])).toBe("11:00:00");
+  });
+  it("every Event location and id resolves inside the graph, and ids are unique", () => {
+    const r = build([m({ rrule: ["su"], date: ["2027-01-06"] }), mass({ location: "Plaza", rrule: ["mo"] })]);
+    const ids = graphOf(r).map((n) => n["@id"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const e of eventsOf(r)) expect(ids).toContain(e.location["@id"]);
+  });
+  it("warns about a location that is not a listed place (free text or a deleted id)", () => {
+    const r = build([mass({ location: "k3j2h1xz", rrule: ["su"] })]);
+    expect(r.warnings.some((w) => w.includes('"k3j2h1xz" is not a listed place'))).toBe(true);
+  });
+});
+
+describe("names and languages", () => {
+  it("names an untitled event after its type's label, not the raw id", () => {
+    const r = buildEventsFeed({ now, config: config([{ type: "mass", location: "p1", times: ["12:00"], rrule: ["su"] }], { "event-types": { list: [{ id: "mass", label: "Misa" }] } }) });
+    expect(eventsOf(r)[0].name).toBe("Misa");
+  });
+  it("publishes a BCP 47 code, never a guess from the first letters", () => {
+    expect(["Español:es", "es", "Gallego", "Portugués", "Inglés", "Euskara", "en-GB"].map(languageCode)).toEqual(["es", "es", "gl", "pt", "en", "eu", "en-GB"]);
+    expect(languageCode("Klingon")).toBeUndefined();
+    expect(languageCode("")).toBeUndefined();
   });
 });
