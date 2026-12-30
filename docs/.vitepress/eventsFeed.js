@@ -51,6 +51,48 @@ export function languageCode(language) {
 }
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // not localeCompare: the order must not depend on the machine's ICU
 
+/**
+ * Free-text address ("Calle Mayor 3, 31001 Pamplona, Navarra, España") -> schema.org PostalAddress.
+ * Only what can be told safely is split: the part that starts with a 5-digit postal code gives
+ * postalCode + addressLocality, what comes before it is the street, what follows is the region.
+ * Anything else stays whole in streetAddress.
+ */
+export function postalAddress(address, country = "ES") {
+  const text = String(address ?? "").trim();
+  if (!text) return undefined;
+  const node = { "@type": "PostalAddress", addressCountry: String(country || "ES").toUpperCase() };
+  const parts = text.split(",").map((s) => s.trim()).filter(Boolean);
+  if (/^(españa|spain|espagne)$/i.test(parts.at(-1) ?? "")) parts.pop();
+  const i = parts.findIndex((p) => /^\d{5}(\s|$)/.test(p));
+  if (i < 0) return { ...node, streetAddress: text };
+  const [, postalCode, locality] = /^(\d{5})\s*(.*)$/.exec(parts[i]);
+  return {
+    ...node,
+    streetAddress: parts.slice(0, i).join(", ") || undefined,
+    postalCode,
+    addressLocality: locality || undefined,
+    addressRegion: parts[i + 1] || undefined,
+  };
+}
+
+// A published copy is served in place of nothing for this long; after that a missing feed is the honest answer.
+export const FEED_MAX_AGE_DAYS = 30;
+const feedNode = (feed) => (Array.isArray(feed?.["@graph"]) ? feed["@graph"].find((n) => n?.["@type"] === "DataFeed") : undefined);
+// What a consumer can see changing, without the two stamps that change on every build.
+const content = (feed) =>
+  JSON.stringify({ ...feed, "@graph": feed["@graph"].map((n) => (n?.["@type"] === "DataFeed" ? { ...n, dateModified: undefined, temporalCoverage: undefined } : n)) });
+
+/**
+ * The previously published feed, when it is valid and was built at most FEED_MAX_AGE_DAYS ago, else null.
+ * Meant to be served when this build cannot produce a feed (a calendar could not be read, an error).
+ */
+export function lastGoodFeed(previous, now = new Date()) {
+  const built = Date.parse(`${String(feedNode(previous)?.temporalCoverage ?? "").split("/")[0]}T00:00:00Z`);
+  if (!Number.isFinite(built)) return null;
+  const age = (now.getTime() - built) / DAY_MS;
+  return age >= -1 && age <= FEED_MAX_AGE_DAYS ? previous : null;
+}
+
 const pad = (n) => String(n).padStart(2, "0");
 const isoDay = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
 const toDay = (value) => {
@@ -409,8 +451,9 @@ function toSchedules(entries, today) {
 /**
  * -> { feed, warnings }. `feed` is null when there is nothing to publish.
  * `sources`: [{ text, type?, inferType? }] raw ICS feeds.
+ * `previous`: the feed published last time. When nothing changed since, its dateModified is kept.
  */
-export function buildEventsFeed({ config = {}, sources = [], now = new Date(), days = FEED_DAYS } = {}) {
+export function buildEventsFeed({ config = {}, sources = [], now = new Date(), days = FEED_DAYS, previous = null } = {}) {
   const base = String(config.dev?.siteurl || "").replace(/\/$/, "");
   const warnings = new Set();
   if (!base) return { feed: null, warnings: ["no dev.siteurl: ids would not be absolute"] };
@@ -418,6 +461,10 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const today = madridDay(now);
   const window = { from: today, to: addDays(today, days) };
   const feedUrl = `${base}/${FEED_FILE}`;
+  const siteName = config.info?.title || config.title;
+  const country = config.country_code || "ES";
+  // Same @id as the Organization in the pages' own JSON-LD (seo.js), so both graphs point at one entity.
+  const org = siteName ? { "@type": "Organization", "@id": `${base}/#organization`, name: siteName, url: `${base}/` } : null;
   const defaults = buildDefaultMap(config);
   const places = new Map();
   const groups = new Map(); // one per type + place + name + notes + language
@@ -425,10 +472,9 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const typeTitles = buildTypeTitles(config);
   const listed = new Set((config.info?.places ?? []).filter((p) => p?.name));
   const placeIds = new Map(); // listed place (object) or "free:<name>" -> @id
-  // Listed places holding worship are churches. Free-text locations, places that only hold
-  // funerals (a funeral home, a cemetery) and places with no celebration at all (we cannot tell
-  // what they are) stay a plain Place.
-  const placeRef = (place, type) => {
+  // Every listed place is a CatholicChurch (a parish church, chapel or shrine: all of them are).
+  // Only a free-text location, which is not on the listing, stays a plain Place.
+  const placeRef = (place) => {
     const key = listed.has(place) ? place : `free:${place.name}`;
     if (!placeIds.has(key)) {
       // The @id stays on the short name, so published ids do not change. The published name is the full one.
@@ -438,21 +484,23 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       placeIds.set(key, id);
       const fullName = String(place.fullName || "").trim() || place.name;
       const geo = parseGeo(place.geo);
+      // the same link the editor opens for this place, else the coordinates
+      const hasMap = place.googlePlaceId
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullName)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
+        : geo
+          ? `https://www.google.com/maps/search/?api=1&query=${geo.latitude},${geo.longitude}`
+          : undefined;
       places.set(id, {
-        "@type": "Place",
+        "@type": listed.has(place) ? "CatholicChurch" : "Place",
         "@id": id,
         name: fullName,
-        address: place.address || undefined,
+        address: postalAddress(place.address, country),
         geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
-        // the same link the editor opens for this place
-        sameAs: place.googlePlaceId
-          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullName)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
-          : undefined,
+        hasMap,
+        identifier: place.googlePlaceId ? { "@type": "PropertyValue", propertyID: "googlePlaceId", value: String(place.googlePlaceId) } : undefined,
       });
     }
-    const id = placeIds.get(key);
-    if (type && type !== "funeral" && listed.has(place)) places.get(id)["@type"] = "CatholicChurch";
-    return id;
+    return placeIds.get(key);
   };
   // Every listed place is published, in the order of the list (which settles clashing ids),
   // also when it has no celebration: "nothing is celebrated here" is information too.
@@ -474,7 +522,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!atoms.length && !dates.length) return;
     if (!place?.name) return warnings.add(`"${name}" (${type}) left out: no location`);
     const noTime = (value) => warnings.add(`"${name}" (${type}) left out: no valid time ("${value ?? ""}")`);
-    const location = placeRef(place, type);
+    const location = placeRef(place);
     const lang = languageCode(language);
     if (language && !lang) warnings.add(`"${name}" (${type}): language "${language}" is not a known language, left unspecified`);
     const extra = notes || lang ? `-${crypto.createHash("sha1").update(JSON.stringify([notes, lang])).digest("hex").slice(0, 8)}` : "";
@@ -489,6 +537,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         description: notes || undefined,
         inLanguage: lang,
         eventStatus: SCHEMA + "EventScheduled",
+        organizer: org ? { "@id": org["@id"] } : undefined,
       };
       groups.set(id, { event, recurring: [], single: new Map() });
     }
@@ -561,12 +610,23 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         "@type": "DataFeed",
         "@id": feedUrl,
         url: feedUrl,
-        name: config.info?.title || config.title,
+        name: siteName,
+        publisher: org ? { "@id": org["@id"] } : undefined,
+        // the period the single (dated) events cover; schedules have no end unless they say so
+        temporalCoverage: `${window.from}/${window.to}`,
         dateModified: now.toISOString(),
+        dataFeedElement: [...places.keys(), ...events.map((e) => e["@id"])].map((id) => ({ "@id": id })),
       },
+      ...(org ? [org] : []),
       ...places.values(),
       ...events,
     ],
   };
-  return { feed: JSON.parse(JSON.stringify(feed)), warnings: [...warnings] };
+  const out = JSON.parse(JSON.stringify(feed));
+  // dateModified is the last time the content changed, not the last build: unchanged content keeps the old stamp.
+  try {
+    const before = feedNode(previous);
+    if (before?.dateModified && content(previous) === content(out)) feedNode(out).dateModified = before.dateModified;
+  } catch {}
+  return { feed: out, warnings: [...warnings] };
 }

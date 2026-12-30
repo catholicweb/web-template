@@ -209,6 +209,28 @@ async function downloadDataFile(name, url, fallback) {
 }
 
 /**
+ * The events feed published by the previous deploy, kept at docs/public/events.jsonld so that calendar.js
+ * can serve it again when this build cannot make a new one, and keep its dateModified when nothing changed.
+ * Not a data file like the others: a 404 or an invalid body leaves NO file (never an empty one), and a
+ * leftover local copy is removed first, so that what is there is exactly what is published.
+ */
+export async function downloadLastFeed(url, { fetchImpl = fetch, root = LOCAL_ROOT } = {}) {
+  const dest = path.join(root, "events.jsonld");
+  await fsp.rm(dest, { force: true });
+  try {
+    const res = await fetchImpl(url, { cache: "no-cache" });
+    if (!res.ok) return console.log(`fetch: events.jsonld not published yet (${res.status}) — no previous copy`);
+    const text = await res.text();
+    const feed = JSON.parse(text);
+    if (!Array.isArray(feed?.["@graph"])) return console.log("fetch: events.jsonld is not a JSON-LD graph — ignored");
+    await fsp.writeFile(dest, text);
+    console.log(`fetch: wrote ${dest}`);
+  } catch (e) {
+    console.error(`fetch: events.jsonld download failed (continuing): ${e.message}`);
+  }
+}
+
+/**
  * Download the URL-history index published by the previous deploy (see urlIndex.js).
  *
  * Unlike the best-effort data files above, this one must NOT silently start empty:
@@ -256,6 +278,7 @@ export async function fetchDataFiles(slug, config) {
   await downloadDataFile("buildtimecache.json", `${origin}/buildtimecache.json?t=${Date.now()}`, {});
   await downloadDataFile("videos.json", `${origin}/videos.json?t=${Date.now()}`, []);
   await downloadDataFile("instagram.json", `${origin}/instagram.json?t=${Date.now()}`, []);
+  await downloadLastFeed(`${origin}/events.jsonld?t=${Date.now()}`);
   // URL history (old page URLs -> redirects). Strict: throws instead of starting empty.
   const urlIndex = await downloadUrlIndex(`${origin}/${INDEX_FILE}?t=${Date.now()}`);
   await fsp.writeFile(path.join(LOCAL_ROOT, INDEX_FILE), JSON.stringify(urlIndex, null, 2));
