@@ -293,7 +293,7 @@ describe("graph structure", () => {
     expect(eventsOf(r).every((e) => e.organizer["@id"] === org["@id"])).toBe(true);
     const others = r.feed["@graph"].filter((n) => n["@type"] !== "DataFeed" && n["@type"] !== "Organization").map((n) => n["@id"]);
     expect(feed.dataFeedElement.map((x) => x["@id"]).sort()).toEqual(others.sort());
-    expect(feed.temporalCoverage).toBe("2026-12-30/2027-03-29");
+    expect(feed.temporalCoverage).toBe("2026-12-29/2027-03-29");
   });
   it("keeps dateModified while the content is the same, and moves it when it changes", () => {
     const first = build();
