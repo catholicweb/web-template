@@ -12,13 +12,23 @@ Mass, adoration, confession and funeral times of one site, as [schema.org](https
 | Confession | `http://www.wikidata.org/entity/Q14955083` |
 | Funeral | `http://www.wikidata.org/entity/Q7361870` |
 
-`location` is the `@id` of a place in the same `@graph`. Its `@type` is `CatholicChurch`, or `Place` when we
-cannot tell it is a church. `address`, `geo` and `sameAs` (the Google Maps link, with its place id) are
-present when known.
+The feed is one `DataFeed` (`dateModified`: the last time the content changed; `temporalCoverage`: the period the
+single dated events cover; `dataFeedElement`: every place and event in it), published by the site's `Organization`
+(`publisher` of the feed and `organizer` of each event; the same `@id` as in the site's pages).
+
+`location` is the `@id` of a place in the same `@graph`. Every place of the site's listing is a `CatholicChurch`
+(church, chapel or shrine); a location written as free text, which is not on the listing, is a plain `Place`.
+When known, a place has `address` (`PostalAddress`), `geo`, `hasMap` (a Google Maps link) and `identifier` (its
+Google place id, as a `PropertyValue` with `propertyID` `googlePlaceId`).
 
 An `Event` is one of two things:
 - **Recurring**: has `eventSchedule` (one `Schedule` or a list), and no `startDate`.
 - **Single**: has `startDate` (local time with offset) and no `eventSchedule`. It adds to any recurring event.
+
+## Places
+**Every place of the site is listed in the `@graph`, also those with no celebration**: a place that no `Event`
+points to has no Mass, adoration, confession or funeral scheduled. A site whose calendar was never set up publishes no feed at
+all (that says nothing about its places), and neither does one where a celebration had to be left out.
 
 ## Schedules
 All times are `Europe/Madrid`. No end time is published.
@@ -42,8 +52,11 @@ All times are `Europe/Madrid`. No end time is published.
 
 ## Updating
 - **Each download replaces the previous one.** Download it once a day.
-- If the request fails (for example 404), keep your last copy: the feed is withheld when a source
-  calendar cannot be read, rather than published incomplete.
+- If the request fails, keep your last copy.
+- When a source calendar cannot be read (or the build fails), the feed is **not rebuilt incomplete**: the copy
+  published last time stays up, with its old `dateModified` and `temporalCoverage`, for at most 30 days. After that
+  the request returns 404 rather than an outdated list.
+- `dateModified` changes only when the content does, so an unchanged `dateModified` means "nothing new".
 - `@id` is stable while type, place, name and notes stay the same (single events: also date and time).
 
 ## Known limits

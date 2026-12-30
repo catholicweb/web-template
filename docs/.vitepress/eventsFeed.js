@@ -7,10 +7,10 @@
 // "yearly", vigils and the start date of a series.
 import crypto from "node:crypto";
 import ICAL from "ical.js";
-import { buildDefaultMap, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
+import { buildDefaultMap, buildTypeTitles, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
 import { buildRules, matches, parseDate, parseTime } from "./ics.js";
 import { toIsoWithOffset, parseGeo } from "./seo.js";
-import { slugify, getCode } from "./utils.js";
+import { slugify } from "./utils.js";
 
 export const FEED_FILE = "events.jsonld";
 export const FEED_DAYS = 90;
@@ -31,6 +31,67 @@ const SCHEMA = "https://schema.org/";
 const CHECK_DAYS = 800; // how far ahead an imported rule is compared with its schedule
 const EDITOR_EPOCH = "2020-01-06"; // the editor's anchor for "biweekly" without a date
 const WEEKDAY = /^([+-]?\d)?(mo|tu|we|th|fr|sa|su)$/;
+
+// Language names (as the editor lets people type them) -> BCP 47. Never guess from the first two letters:
+// "Gallego" would be "ga" (Irish) and "Portugués" "po".
+const LANGUAGES = {
+  espanol: "es", castellano: "es", spanish: "es", euskara: "eu", euskera: "eu", vasco: "eu", basque: "eu",
+  ingles: "en", english: "en", frances: "fr", francais: "fr", french: "fr", aleman: "de", deutsch: "de", german: "de",
+  italiano: "it", italian: "it", portugues: "pt", portuguese: "pt", catalan: "ca", catala: "ca", gallego: "gl", galego: "gl",
+  latin: "la", polaco: "pl", polish: "pl", rumano: "ro", romanian: "ro", ucraniano: "uk", ukrainian: "uk", arabe: "ar", arabic: "ar",
+};
+const CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+/** "Español:es" | "es" | "Gallego" -> BCP 47 code, or undefined when it cannot be told. */
+export function languageCode(language) {
+  if (typeof language !== "string" || !language.trim()) return undefined;
+  const [label, code] = language.split(":").map((x) => x.trim());
+  if (code && CODE.test(code)) return code;
+  const folded = label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return LANGUAGES[folded] || (CODE.test(label) ? label : undefined);
+}
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // not localeCompare: the order must not depend on the machine's ICU
+
+/**
+ * Free-text address ("Calle Mayor 3, 31001 Pamplona, Navarra, España") -> schema.org PostalAddress.
+ * Only what can be told safely is split: the part that starts with a 5-digit postal code gives
+ * postalCode + addressLocality, what comes before it is the street, what follows is the region.
+ * Anything else stays whole in streetAddress.
+ */
+export function postalAddress(address, country = "ES") {
+  const text = String(address ?? "").trim();
+  if (!text) return undefined;
+  const node = { "@type": "PostalAddress", addressCountry: String(country || "ES").toUpperCase() };
+  const parts = text.split(",").map((s) => s.trim()).filter(Boolean);
+  if (/^(españa|spain|espagne)$/i.test(parts.at(-1) ?? "")) parts.pop();
+  const i = parts.findIndex((p) => /^\d{5}(\s|$)/.test(p));
+  if (i < 0) return { ...node, streetAddress: text };
+  const [, postalCode, locality] = /^(\d{5})\s*(.*)$/.exec(parts[i]);
+  return {
+    ...node,
+    streetAddress: parts.slice(0, i).join(", ") || undefined,
+    postalCode,
+    addressLocality: locality || undefined,
+    addressRegion: parts[i + 1] || undefined,
+  };
+}
+
+// A published copy is served in place of nothing for this long; after that a missing feed is the honest answer.
+export const FEED_MAX_AGE_DAYS = 30;
+const feedNode = (feed) => (Array.isArray(feed?.["@graph"]) ? feed["@graph"].find((n) => n?.["@type"] === "DataFeed") : undefined);
+// What a consumer can see changing, without the two stamps that change on every build.
+const content = (feed) =>
+  JSON.stringify({ ...feed, "@graph": feed["@graph"].map((n) => (n?.["@type"] === "DataFeed" ? { ...n, dateModified: undefined, temporalCoverage: undefined } : n)) });
+
+/**
+ * The previously published feed, when it is valid and was built at most FEED_MAX_AGE_DAYS ago, else null.
+ * Meant to be served when this build cannot produce a feed (a calendar could not be read, an error).
+ */
+export function lastGoodFeed(previous, now = new Date()) {
+  const built = Date.parse(`${String(feedNode(previous)?.temporalCoverage ?? "").split("/")[0]}T00:00:00Z`);
+  if (!Number.isFinite(built)) return null;
+  const age = (now.getTime() - built) / DAY_MS;
+  return age >= -1 && age <= FEED_MAX_AGE_DAYS ? previous : null;
+}
 
 const pad = (n) => String(n).padStart(2, "0");
 const isoDay = ({ y, m, d }) => `${y}-${pad(m)}-${pad(d)}`;
@@ -375,7 +436,7 @@ function toSchedules(entries, today) {
     .map(({ rule, time, startDate, endDate, days, except }) => ({
       "@type": "Schedule",
       repeatFrequency: `P${rule.n}${rule.unit}`,
-      byDay: days.length ? list(days.sort((a, b) => (order(a) > order(b) ? 1 : -1))) : undefined,
+      byDay: days.length ? list(days.sort((a, b) => cmp(order(a), order(b)))) : undefined,
       byMonthDay: rule.byMonthDay ? list(rule.byMonthDay) : undefined,
       byMonth: rule.byMonth ? list(rule.byMonth) : undefined,
       startDate,
@@ -384,14 +445,15 @@ function toSchedules(entries, today) {
       scheduleTimezone: TZ,
       exceptDate: except.length ? [...new Set(except)].sort() : undefined,
     }))
-    .sort((a, b) => a.startTime.localeCompare(b.startTime) || JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    .sort((a, b) => cmp(a.startTime, b.startTime) || cmp(JSON.stringify(a), JSON.stringify(b)));
 }
 
 /**
  * -> { feed, warnings }. `feed` is null when there is nothing to publish.
  * `sources`: [{ text, type?, inferType? }] raw ICS feeds.
+ * `previous`: the feed published last time. When nothing changed since, its dateModified is kept.
  */
-export function buildEventsFeed({ config = {}, sources = [], now = new Date(), days = FEED_DAYS } = {}) {
+export function buildEventsFeed({ config = {}, sources = [], now = new Date(), days = FEED_DAYS, previous = null } = {}) {
   const base = String(config.dev?.siteurl || "").replace(/\/$/, "");
   const warnings = new Set();
   if (!base) return { feed: null, warnings: ["no dev.siteurl: ids would not be absolute"] };
@@ -399,33 +461,55 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   const today = madridDay(now);
   const window = { from: today, to: addDays(today, days) };
   const feedUrl = `${base}/${FEED_FILE}`;
+  const siteName = config.info?.title || config.title;
+  const country = config.country_code || "ES";
+  // Same @id as the Organization in the pages' own JSON-LD (seo.js), so both graphs point at one entity.
+  const org = siteName ? { "@type": "Organization", "@id": `${base}/#organization`, name: siteName, url: `${base}/` } : null;
   const defaults = buildDefaultMap(config);
   const places = new Map();
   const groups = new Map(); // one per type + place + name + notes + language
 
-  const listed = new Set(config.info?.places ?? []);
-  // Listed places holding worship are churches. Free-text locations and places that
-  // only hold funerals (a funeral home, a cemetery) stay a plain Place.
-  const placeRef = (place, type) => {
-    // The @id stays on the short name, so published ids do not change. The published name is the full one.
-    const id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
-    const fullName = String(place.fullName || "").trim() || place.name;
-    if (!places.has(id)) {
+  const typeTitles = buildTypeTitles(config);
+  const listed = new Set((config.info?.places ?? []).filter((p) => p?.name));
+  const placeIds = new Map(); // listed place (object) or "free:<name>" -> @id
+  // Every listed place is a CatholicChurch (a parish church, chapel or shrine: all of them are).
+  // Only a free-text location, which is not on the listing, stays a plain Place.
+  const placeRef = (place) => {
+    const key = listed.has(place) ? place : `free:${place.name}`;
+    if (!placeIds.has(key)) {
+      // The @id stays on the short name, so published ids do not change. The published name is the full one.
+      let id = `${feedUrl}#place-${slugify(place.name) || encodeURIComponent(place.name)}`;
+      // Two places whose names make the same slug ("San Pedro", "San  Pedro!") are still two places.
+      if (places.has(id)) id += `-${crypto.createHash("sha1").update(String(place.id ?? place.name)).digest("hex").slice(0, 6)}`;
+      placeIds.set(key, id);
+      const fullName = String(place.fullName || "").trim() || place.name;
       const geo = parseGeo(place.geo);
+      // the same link the editor opens for this place, else the coordinates
+      const hasMap = place.googlePlaceId
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullName)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
+        : geo
+          ? `https://www.google.com/maps/search/?api=1&query=${geo.latitude},${geo.longitude}`
+          : undefined;
       places.set(id, {
-        "@type": "Place",
+        "@type": listed.has(place) ? "CatholicChurch" : "Place",
         "@id": id,
         name: fullName,
-        address: place.address || undefined,
+        address: postalAddress(place.address, country),
         geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
-        // the same link the editor opens for this place
-        sameAs: place.googlePlaceId
-          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullName)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
-          : undefined,
+        hasMap,
+        identifier: place.googlePlaceId ? { "@type": "PropertyValue", propertyID: "googlePlaceId", value: String(place.googlePlaceId) } : undefined,
       });
     }
-    if (listed.has(place) && type !== "funeral") places.get(id)["@type"] = "CatholicChurch";
-    return id;
+    return placeIds.get(key);
+  };
+  // Every listed place is published, in the order of the list (which settles clashing ids),
+  // also when it has no celebration: "nothing is celebrated here" is information too.
+  for (const place of listed) placeRef(place);
+
+  // A location that is not in the list of places (free text, or the id of a deleted place) has no address or coordinates.
+  const unlisted = (place, where) => {
+    if (!listed.has(place)) warnings.add(`${where}: location "${place.name}" is not a listed place, published without address or coordinates`);
+    return place;
   };
 
   const clockOf = (time) => {
@@ -438,8 +522,9 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!atoms.length && !dates.length) return;
     if (!place?.name) return warnings.add(`"${name}" (${type}) left out: no location`);
     const noTime = (value) => warnings.add(`"${name}" (${type}) left out: no valid time ("${value ?? ""}")`);
-    const location = placeRef(place, type);
-    const lang = typeof language === "string" && language ? getCode(language) : undefined;
+    const location = placeRef(place);
+    const lang = languageCode(language);
+    if (language && !lang) warnings.add(`"${name}" (${type}): language "${language}" is not a known language, left unspecified`);
     const extra = notes || lang ? `-${crypto.createHash("sha1").update(JSON.stringify([notes, lang])).digest("hex").slice(0, 8)}` : "";
     const id = `${feedUrl}#${type}-${location.split("#place-")[1]}-${slugify(name) || encodeURIComponent(name)}${extra}`;
     if (!groups.has(id)) {
@@ -452,6 +537,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         description: notes || undefined,
         inLanguage: lang,
         eventStatus: SCHEMA + "EventScheduled",
+        organizer: org ? { "@id": org["@id"] } : undefined,
       };
       groups.set(id, { event, recurring: [], single: new Map() });
     }
@@ -473,13 +559,13 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     const type = String(evt.type || "").toLowerCase().trim();
     if (!FEED_TYPES.includes(type)) continue;
     const e = mergeDefaults(evt, defaults[type]);
-    const name = e.title || e.summary || defaults[type]?.name || type;
+    const name = e.title || e.summary || defaults[type]?.name || typeTitles[type] || type;
     const { atoms, dates } = nativeSeries(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`));
     const times = toArray(e.times).join("||").split("||").filter(Boolean);
     const locations = toArray(e.location).filter(Boolean);
     for (const time of times.length ? times : [null]) {
       for (const location of locations.length ? locations : [null]) {
-        add({ type, name, atoms, time, dates: dates.map((day) => ({ day, time })), place: location && (findPlaceByName(location, config) || findPlace(location, config)), notes: toArray(e.notes || e.description)[0], language: e.language });
+        add({ type, name, atoms, time, dates: dates.map((day) => ({ day, time })), place: location && unlisted(findPlaceByName(location, config) || findPlace(location, config), `"${name}" (${type})`), notes: toArray(e.notes || e.description)[0], language: e.language });
       }
     }
   }
@@ -494,8 +580,8 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       const d = defaults[type] || {};
       const raw = String(vevent.getFirstPropertyValue("location") ?? "").split(",")[0].trim();
       const fallback = toArray(d.location)[0];
-      const place = findPlaceByName(raw, config) || (raw ? { name: raw } : fallback ? findPlace(fallback, config) : null);
-      const name = summary.split(/\s[-–—]\s/)[0].trim() || d.name || type;
+      const place = findPlaceByName(raw, config) || (raw ? unlisted({ name: raw }, `"${summary}" (${type})`) : fallback ? findPlace(fallback, config) : null);
+      const name = summary.split(/\s[-–—]\s/)[0].trim() || d.name || typeTitles[type] || type;
       add({ type, name, atoms, time, dates, place, notes: description || toArray(d.notes || d.description)[0], language: d.language });
     }
   }
@@ -510,9 +596,13 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       events.push({ ...event, "@id": `${event["@id"]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`, startDate: toIsoWithOffset(day, clock) });
     }
   }
-  if (!events.length) return { feed: null, warnings: [...warnings] };
+  // With no celebration at all, the places alone are still published (they are the listing), unless nothing
+  // was ever set up or something was left out: then "nothing is celebrated" would not be true.
+  const configured = (config.calendar?.events?.list ?? []).length > 0 || sources.length > 0;
+  const leftOut = [...warnings].some((w) => w.includes("left out"));
+  if (!events.length && !(places.size && configured && !leftOut)) return { feed: null, warnings: [...warnings] };
 
-  events.sort((a, b) => a["@id"].localeCompare(b["@id"]));
+  events.sort((a, b) => cmp(a["@id"], b["@id"]));
   const feed = {
     "@context": "https://schema.org",
     "@graph": [
@@ -520,12 +610,23 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
         "@type": "DataFeed",
         "@id": feedUrl,
         url: feedUrl,
-        name: config.info?.title || config.title,
+        name: siteName,
+        publisher: org ? { "@id": org["@id"] } : undefined,
+        // the period the single (dated) events cover; schedules have no end unless they say so
+        temporalCoverage: `${window.from}/${window.to}`,
         dateModified: now.toISOString(),
+        dataFeedElement: [...places.keys(), ...events.map((e) => e["@id"])].map((id) => ({ "@id": id })),
       },
+      ...(org ? [org] : []),
       ...places.values(),
       ...events,
     ],
   };
-  return { feed: JSON.parse(JSON.stringify(feed)), warnings: [...warnings] };
+  const out = JSON.parse(JSON.stringify(feed));
+  // dateModified is the last time the content changed, not the last build: unchanged content keeps the old stamp.
+  try {
+    const before = feedNode(previous);
+    if (before?.dateModified && content(previous) === content(out)) feedNode(out).dateModified = before.dateModified;
+  } catch {}
+  return { feed: out, warnings: [...warnings] };
 }

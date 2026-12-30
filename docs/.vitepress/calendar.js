@@ -3,7 +3,7 @@ import { read, write, fs, path } from "./node_utils.js";
 import { formatWeekdays } from "./utils.js";
 import { buildEvents, buildDefaultMap, buildTypeTitles, sortEvents, toArray, typeCalendars, normalizeCalendarUrl, findPlace, findPlaceByName } from "./calendar-core.js";
 import { buildICS } from "./ics.js";
-import { buildEventsFeed, FEED_FILE } from "./eventsFeed.js";
+import { buildEventsFeed, lastGoodFeed, FEED_FILE } from "./eventsFeed.js";
 
 const TZ = "Europe/Madrid"; // same zone ics.js and the rest of the site use
 const FETCH_TIMEOUT_MS = 20_000;
@@ -29,17 +29,31 @@ function exportCalendar(events, config = {}) {
 }
 
 // Mass / adoration / confession times for third parties (EVENTS_FEED.md).
+// fetch.js puts the copy published by the previous deploy at `file` (nothing there on a first build).
 function exportEventsFeed(config, { sources, failed }) {
   const file = `./docs/public/${FEED_FILE}`;
-  fs.rmSync(file, { force: true });
-  // An incomplete list would read as "no Mass that day": better to publish nothing.
-  if (failed) return console.error(`events feed: a calendar could not be read, ${FEED_FILE} not published`);
+  let previous = null;
   try {
-    const { feed, warnings } = buildEventsFeed({ config, sources });
+    previous = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {}
+  fs.rmSync(file, { force: true });
+  // An incomplete list would read as "no Mass that day", so this build's list is not published. The last
+  // good copy, if recent enough, stays up instead of a 404 (see lastGoodFeed).
+  const keepLast = (why) => {
+    const last = lastGoodFeed(previous);
+    if (last) {
+      write(file, last);
+      console.error(`events feed: ${why}; keeping the copy published last time`);
+    } else console.error(`events feed: ${why}; ${FEED_FILE} not published`);
+  };
+  if (failed) return keepLast("a calendar could not be read");
+  try {
+    const { feed, warnings } = buildEventsFeed({ config, sources, previous });
     warnings.forEach((w) => console.warn(`events feed: ${w}`));
     if (feed) write(file, feed);
+    else keepLast("nothing to publish");
   } catch (e) {
-    console.error(`events feed: ${FEED_FILE} not published`, e);
+    keepLast(`build error (${e?.message ?? e})`);
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildEventsFeed, nativeDays, nativeSeries, TYPE_URIS } from "../../docs/.vitepress/eventsFeed.js";
+import { buildEventsFeed, languageCode, lastGoodFeed, nativeDays, nativeSeries, postalAddress, TYPE_URIS } from "../../docs/.vitepress/eventsFeed.js";
 
 const now = new Date("2026-12-29T12:00:00Z");
 const window = { from: "2027-01-01", to: "2027-02-28" };
@@ -144,12 +144,17 @@ describe("places and funerals", () => {
   const feed = (list) => buildEventsFeed({ now, config: config(list, { info: { places } }) }).feed["@graph"];
   const place = (graph, name) => graph.find((n) => n.name === name && n["@id"].includes("#place-"));
 
-  it("types churches and links their Google id", () => {
+  it("types every listed place as a church, links its map and keeps its Google id as identifier", () => {
     const graph = feed([mass({ rrule: ["su"] }), funeral("p2"), mass({ location: "Plaza", rrule: ["mo"] })]);
-    expect(place(graph, "Leitza")).toMatchObject({ "@type": "CatholicChurch", sameAs: "https://www.google.com/maps/search/?api=1&query=Leitza&query_place_id=ChIJabc" });
-    expect(place(graph, "Tanatorio")["@type"]).toBe("Place");
-    expect(place(graph, "Tanatorio").sameAs).toBeUndefined();
-    expect(place(graph, "Plaza")["@type"]).toBe("Place");
+    expect(place(graph, "Leitza")).toMatchObject({
+      "@type": "CatholicChurch",
+      hasMap: "https://www.google.com/maps/search/?api=1&query=Leitza&query_place_id=ChIJabc",
+      identifier: { "@type": "PropertyValue", propertyID: "googlePlaceId", value: "ChIJabc" },
+    });
+    expect(place(graph, "Leitza").sameAs).toBeUndefined();
+    expect(place(graph, "Tanatorio")["@type"]).toBe("CatholicChurch");
+    expect(place(graph, "Tanatorio").hasMap).toBeUndefined();
+    expect(place(graph, "Plaza")["@type"]).toBe("Place"); // free text: not on the listing
   });
   it("publishes the full name of a place, keeping its id on the short name", () => {
     const named = [{ id: "p1", name: "Leitza", fullName: "Parroquia de San Miguel Arcángel", googlePlaceId: "ChIJabc" }];
@@ -157,7 +162,7 @@ describe("places and funerals", () => {
     const place = graph.find((n) => n["@id"].includes("#place-"));
     expect(place["@id"]).toBe("https://ex.test/events.jsonld#place-leitza");
     expect(place.name).toBe("Parroquia de San Miguel Arcángel");
-    expect(place.sameAs).toContain(`query=${encodeURIComponent("Parroquia de San Miguel Arcángel")}&query_place_id=ChIJabc`);
+    expect(place.hasMap).toContain(`query=${encodeURIComponent("Parroquia de San Miguel Arcángel")}&query_place_id=ChIJabc`);
   });
   it("publishes funerals", () => {
     const event = feed([funeral("p1")]).find((n) => n["@type"] === "Event");
@@ -206,5 +211,120 @@ describe("imported calendars", () => {
   it("does not repeat what the editor already says", () => {
     const events = eventsFor([mass({ location: "p1", rrule: ["su"] })], ics([at("DTSTART", "20270103"), "RRULE:FREQ=WEEKLY"]));
     expect(schedulesOf(events)).toHaveLength(1);
+  });
+});
+
+describe("the listing of places", () => {
+  const places = [
+    { id: "a1", name: "Leitza", geo: "43.0,-1.9" },
+    { id: "a2", name: "Betelu", geo: "42.9,-1.4", address: "Calle 2" },
+    { id: "a3", name: "San Pedro" },
+    { id: "a4", name: "San  Pedro!" }, // same slug as a3
+    { id: "a5", name: "Tanatorio" },
+  ];
+  const m = (o) => mass({ location: "a1", ...o });
+  const build = (list, extra = {}) => buildEventsFeed({ now, config: config(list, { info: { places }, ...extra }) });
+  const graphOf = (r) => r.feed["@graph"];
+  const placesOf = (r) => graphOf(r).filter((n) => n["@id"].includes("#place-"));
+
+  it("publishes every listed place, also those with no celebration", () => {
+    const r = build([m({ rrule: ["su"] })]);
+    expect(placesOf(r).map((p) => p.name)).toEqual(["Leitza", "Betelu", "San Pedro", "San  Pedro!", "Tanatorio"]);
+    expect(placesOf(r).find((p) => p.name === "Betelu")).toMatchObject({
+      "@type": "CatholicChurch", // no celebration there, still a church
+      address: { "@type": "PostalAddress", streetAddress: "Calle 2", addressCountry: "ES" },
+      geo: { latitude: 42.9, longitude: -1.4 },
+      hasMap: "https://www.google.com/maps/search/?api=1&query=42.9,-1.4",
+    });
+    expect(placesOf(r).every((p) => p["@type"] === "CatholicChurch")).toBe(true);
+  });
+  it("publishes the places alone when there are no upcoming celebrations, once the calendar is set up", () => {
+    const r = build([m({ rrule: ["never"], date: ["2020-01-05"] })]);
+    expect(placesOf(r)).toHaveLength(5);
+    expect(eventsOf(r)).toEqual([]);
+  });
+  it("publishes nothing when no calendar was ever set up, or when something was left out", () => {
+    expect(build([]).feed).toBeNull();
+    expect(build([m({ times: [], rrule: ["su"] })]).feed).toBeNull();
+  });
+  it("keeps two places with the same slug apart", () => {
+    const r = build([mass({ location: "a3", rrule: ["su"], times: ["10:00"] }), mass({ location: "a4", rrule: ["su"], times: ["11:00"] })]);
+    const [first, second] = placesOf(r).filter((p) => p.name.startsWith("San"));
+    expect(first["@id"]).not.toBe(second["@id"]);
+    expect(first["@id"]).toBe("https://ex.test/events.jsonld#place-san-pedro");
+    const at = (id) => eventsOf(r).find((e) => e.location["@id"] === id).eventSchedule.startTime;
+    expect(at(first["@id"])).toBe("10:00:00");
+    expect(at(second["@id"])).toBe("11:00:00");
+  });
+  it("every Event location and id resolves inside the graph, and ids are unique", () => {
+    const r = build([m({ rrule: ["su"], date: ["2027-01-06"] }), mass({ location: "Plaza", rrule: ["mo"] })]);
+    const ids = graphOf(r).map((n) => n["@id"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const e of eventsOf(r)) expect(ids).toContain(e.location["@id"]);
+  });
+  it("warns about a location that is not a listed place (free text or a deleted id)", () => {
+    const r = build([mass({ location: "k3j2h1xz", rrule: ["su"] })]);
+    expect(r.warnings.some((w) => w.includes('"k3j2h1xz" is not a listed place'))).toBe(true);
+  });
+});
+
+describe("postal addresses", () => {
+  it("splits what is safe to split and keeps the rest whole", () => {
+    expect(postalAddress("Calle Mayor 3, 31001 Pamplona, Navarra, España")).toEqual({
+      "@type": "PostalAddress", streetAddress: "Calle Mayor 3", postalCode: "31001", addressLocality: "Pamplona", addressRegion: "Navarra", addressCountry: "ES",
+    });
+    expect(postalAddress("Plaza 1")).toEqual({ "@type": "PostalAddress", streetAddress: "Plaza 1", addressCountry: "ES" });
+    expect(postalAddress("Plaza 1", "pt").addressCountry).toBe("PT");
+    expect(postalAddress("")).toBeUndefined();
+    expect(postalAddress(undefined)).toBeUndefined();
+  });
+});
+
+describe("graph structure", () => {
+  const build = (o = {}) => buildEventsFeed({ now, config: config([mass({ rrule: ["su"], date: ["2027-01-06"] })]), ...o });
+  const node = (r, type) => r.feed["@graph"].find((n) => n["@type"] === type);
+
+  it("has a publisher, an organizer and a feed that lists everything else", () => {
+    const r = build();
+    const org = node(r, "Organization");
+    expect(org).toMatchObject({ "@id": "https://ex.test/#organization", name: "P", url: "https://ex.test/" });
+    const feed = node(r, "DataFeed");
+    expect(feed.publisher).toEqual({ "@id": org["@id"] });
+    expect(eventsOf(r).every((e) => e.organizer["@id"] === org["@id"])).toBe(true);
+    const others = r.feed["@graph"].filter((n) => n["@type"] !== "DataFeed" && n["@type"] !== "Organization").map((n) => n["@id"]);
+    expect(feed.dataFeedElement.map((x) => x["@id"]).sort()).toEqual(others.sort());
+    expect(feed.temporalCoverage).toBe("2026-12-29/2027-03-29");
+  });
+  it("keeps dateModified while the content is the same, and moves it when it changes", () => {
+    const first = build();
+    const later = new Date("2026-12-30T12:00:00Z");
+    const same = buildEventsFeed({ now: later, config: config([mass({ rrule: ["su"], date: ["2027-01-06"] })]), previous: first.feed });
+    expect(node(same, "DataFeed").dateModified).toBe(node(first, "DataFeed").dateModified);
+    expect(node(same, "DataFeed").temporalCoverage).not.toBe(node(first, "DataFeed").temporalCoverage);
+    const changed = buildEventsFeed({ now: later, config: config([mass({ rrule: ["su"], times: ["11:00"] })]), previous: first.feed });
+    expect(node(changed, "DataFeed").dateModified).toBe(later.toISOString());
+  });
+});
+
+describe("the last good copy", () => {
+  const good = buildEventsFeed({ now, config: config([mass({ rrule: ["su"] })]) }).feed;
+  it("is served when it is recent, and dropped when it is old or not a feed", () => {
+    expect(lastGoodFeed(good, new Date("2027-01-10T00:00:00Z"))).toBe(good);
+    expect(lastGoodFeed(good, new Date("2027-03-01T00:00:00Z"))).toBeNull();
+    expect(lastGoodFeed({ "@graph": [] })).toBeNull();
+    expect(lastGoodFeed(null)).toBeNull();
+    expect(lastGoodFeed("nope")).toBeNull();
+  });
+});
+
+describe("names and languages", () => {
+  it("names an untitled event after its type's label, not the raw id", () => {
+    const r = buildEventsFeed({ now, config: config([{ type: "mass", location: "p1", times: ["12:00"], rrule: ["su"] }], { "event-types": { list: [{ id: "mass", label: "Misa" }] } }) });
+    expect(eventsOf(r)[0].name).toBe("Misa");
+  });
+  it("publishes a BCP 47 code, never a guess from the first letters", () => {
+    expect(["Español:es", "es", "Gallego", "Portugués", "Inglés", "Euskara", "en-GB"].map(languageCode)).toEqual(["es", "es", "gl", "pt", "en", "eu", "en-GB"]);
+    expect(languageCode("Klingon")).toBeUndefined();
+    expect(languageCode("")).toBeUndefined();
   });
 });
