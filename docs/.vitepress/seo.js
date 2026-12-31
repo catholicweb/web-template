@@ -3,6 +3,7 @@ import { siteContacts, siteLinks, intlPhone } from "./contacts.js";
 import { slugify, getCode } from "./utils.js";
 import { getEventFAQ } from "./faq.js";
 import { SITE_TZ } from "./calendar-view.js";
+import { TYPE_URIS, postalAddress as parseAddress } from "./schemaShared.js";
 
 export { getEventFAQ };
 
@@ -11,14 +12,18 @@ const versions = read("./docs/public/icon-versions.json", {});
 const DAY_NAMES = { SU: "Sunday", MO: "Monday", TU: "Tuesday", WE: "Wednesday", TH: "Thursday", FR: "Friday", SA: "Saturday" };
 const DAY_CODES = Object.keys(DAY_NAMES); // Date#getUTCDay order
 // Types with a known, short duration get a default endDate; for the rest we don't invent one.
+// Same Wikidata items as events.jsonld (schemaShared.js), plus the types only the pages know.
 const TYPE_MAPPING = {
-  mass: "https://www.wikidata.org/wiki/Q132612",
-  group: "https://www.wikidata.org/wiki/Q1735729",
-  holyHour: "https://www.wikidata.org/wiki/Q5885640",
-  funeral: "https://www.wikidata.org/wiki/Q7361870",
+  ...TYPE_URIS,
+  group: "http://www.wikidata.org/entity/Q1735729",
+  holyHour: "http://www.wikidata.org/entity/Q5885640",
 };
+const TIMED_TYPES = new Set(["mass", "group", "holyHour", "funeral"]);
 const DEFAULT_DURATION_MIN = 60;
 const MAX_PAGE_EVENTS = 10;
+// Place pages list many events: the next few dates of each, soonest first, up to a cap.
+const PLACE_PAGE_PER_EVENT = 3;
+const PLACE_PAGE_EVENTS = 40;
 
 const pad = (n) => String(n).padStart(2, "0");
 const baseOf = (config) => String(config?.dev?.siteurl || "").replace(/\/$/, "");
@@ -186,19 +191,22 @@ function pageNodesFor(fm, config, path) {
     const place = placePageNode(seo.place, fm, config, url, description);
     mainEntity = { "@id": place["@id"] };
     nodes.push(place);
+    // Secondary places ("Ermita de X (Bera)" on the Bera page) and every event held at this place or them.
+    for (const p of arr(seo.places)) {
+      if (p?.name) nodes.push(churchNode(p, config, `${url}#place-${slugify(p.name)}`, { image: p.image }));
+    }
+    const placeEvents = arr(seo.placeEvents);
+    if (placeEvents.length) nodes.push(...pageEventNodes(placeEvents, fm, config, url, undefined, { perEvent: PLACE_PAGE_PER_EVENT, limit: PLACE_PAGE_EVENTS }).nodes);
   }
   if (mainEntity) page.mainEntity = mainEntity;
   nodes.unshift(page);
   return nodes;
 }
 
-function postalAddress(address, config, extra = {}) {
-  return {
-    "@type": "PostalAddress",
-    streetAddress: address || undefined,
-    ...extra,
-    addressCountry: (config.country_code || "ES").toUpperCase(),
-  };
+// Parsed like events.jsonld does; without an address, only the country (and a locality fallback when given).
+function postalAddress(address, config, locality) {
+  const country = (config.country_code || "ES").toUpperCase();
+  return parseAddress(address, country) ?? { "@type": "PostalAddress", addressCountry: country, ...(locality ? { addressLocality: locality } : {}) };
 }
 
 function mapLinks(geo) {
@@ -211,20 +219,33 @@ function mapLinks(geo) {
 // Location page of a place ("Plantilla templos"): same Place data as a map block (geo, address,
 // contact), typed as a church, even when the template has no map block.
 function placePageNode(place, fm, config, url, description) {
+  return churchNode(place, config, url, { url, description, image: place.image || fm.image, contact: true });
+}
+
+// Every listed place is a church, chapel or shrine: CatholicChurch, with the same fields as the places of
+// events.jsonld (full name, address, geo, map link, Google place id). `id` undefined = inline node.
+function churchNode(place, config, id, { url, description, image, contact, locality } = {}) {
   const base = baseOf(config);
   const geo = parseGeo(place.geo);
+  const name = String(place.fullName || "").trim() || place.name;
+  const links = geo ? mapLinks(geo) : [];
+  const google = place.googlePlaceId
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}&query_place_id=${encodeURIComponent(place.googlePlaceId)}`
+    : links[0];
+  const hasMap = [google, links[1]].filter(Boolean);
   return {
     "@type": "CatholicChurch",
-    "@id": url,
-    name: place.name,
+    "@id": id,
+    name,
     url,
     description,
-    address: postalAddress(place.address, config, { addressLocality: undefined }),
+    address: postalAddress(place.address, config, !place.address && locality ? place.name : undefined),
     geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
-    hasMap: geo ? mapLinks(geo) : undefined,
-    image: mediaUrl(base, place.image || fm.image),
-    telephone: intlPhone(siteContacts(config).phone) || undefined,
-    email: siteContacts(config).email || undefined,
+    hasMap: hasMap.length ? hasMap : undefined,
+    identifier: place.googlePlaceId ? { "@type": "PropertyValue", propertyID: "googlePlaceId", value: String(place.googlePlaceId) } : undefined,
+    image: image ? mediaUrl(base, image) : undefined,
+    telephone: contact ? intlPhone(siteContacts(config).phone) || undefined : undefined,
+    email: contact ? siteContacts(config).email || undefined : undefined,
     publicAccess: true,
   };
 }
@@ -270,16 +291,13 @@ function eventLocations(event, config) {
   const places = arr(config?.info?.places);
   return arr(event.locations)
     .map((name, i) => {
-      const known = (i === 0 && event.place?.name ? event.place : null) || places.find((p) => p && p.name === name) || {};
-      const geo = parseGeo(known.geo);
-      return {
-        "@type": "Place",
-        name,
-        address: postalAddress(known.address, config, known.address ? {} : { addressLocality: name }),
-        geo: geo ? { "@type": "GeoCoordinates", ...geo } : undefined,
-      };
+      const listed = (i === 0 && event.place?.name ? event.place : null) || places.find((p) => p && p.name === name);
+      // A listed place is a full CatholicChurch node (Google needs name + address inside the Event);
+      // a free-text location stays a plain Place.
+      if (listed) return churchNode(listed, config, undefined, { locality: true });
+      return name ? { "@type": "Place", name, address: postalAddress(undefined, config, name) } : null;
     })
-    .filter((p) => p.name);
+    .filter((p) => p?.name);
 }
 
 const locationsOf = (event, config) => {
@@ -329,19 +347,28 @@ const byStart = (a, b) => `${a.date}T${a.time || ""}`.localeCompare(`${b.date}T$
  * Event pages / event-type pages: one Event per upcoming occurrence, all pointing at the page.
  * Returns { nodes, first } where `first` is the @id reference of the next occurrence.
  */
-function pageEventNodes(events, fm, config, url, description) {
+function pageEventNodes(events, fm, config, url, description, { perEvent = Infinity, limit = MAX_PAGE_EVENTS } = {}) {
   const base = baseOf(config);
   const nodes = [];
   const occs = [];
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: SITE_TZ });
+  const taken = new Map(); // two events of one page can share a title: their schedules need different ids
+  const scheduleIds = new Map();
   for (const event of events) {
     if (!event?.title) continue;
-    const found = [...datedOccurrences(event), ...recurringOccurrences(event)].sort(byStart);
-    found.forEach((o) => occs.push({ event, ...o }));
-    const schedule = schedulePart(event, `${url}#${slugify(event.title)}-schedule`);
+    // Google wants upcoming dates only: past explicit dates are dropped.
+    const found = [...datedOccurrences(event), ...recurringOccurrences(event)].filter((o) => o.date >= today).sort(byStart);
+    found.slice(0, perEvent).forEach((o) => occs.push({ event, ...o }));
+    const slug = slugify(event.title);
+    const n = taken.get(slug) ?? 0;
+    taken.set(slug, n + 1);
+    const scheduleId = `${url}#${slug}-schedule${n ? "-" + (n + 1) : ""}`;
+    scheduleIds.set(event, scheduleId);
+    const schedule = schedulePart(event, scheduleId);
     if (schedule && found.length) nodes.push(schedule);
   }
   occs.sort(byStart);
-  occs.slice(0, MAX_PAGE_EVENTS).forEach((o, i) => {
+  occs.slice(0, limit).forEach((o, i) => {
     const single = events.length === 1;
     const node = buildEventInstance(o.event, o.date, o.time, base, url, {
       config,
@@ -349,7 +376,7 @@ function pageEventNodes(events, fm, config, url, description) {
       url,
       description: (single && description) || undefined,
       image: o.event.images?.length ? undefined : fm.image,
-      scheduleId: o.event.byday?.length ? `${url}#${slugify(o.event.title)}-schedule` : undefined,
+      scheduleId: o.event.byday?.length ? scheduleIds.get(o.event) : undefined,
     });
     nodes.push(node);
   });
@@ -395,7 +422,7 @@ function buildEventInstance(event, date, time, baseUrl, path, opts = {}) {
     additionalType: known,
     name: event.title,
     startDate: toIsoWithOffset(date, time),
-    endDate: time && known ? endOf(date, time, DEFAULT_DURATION_MIN) : undefined,
+    endDate: time && TIMED_TYPES.has(event.type) ? endOf(date, time, DEFAULT_DURATION_MIN) : undefined,
     location: locationsOf(event, config),
     image: images.length ? images : undefined,
     description: opts.description || notes || undefined,

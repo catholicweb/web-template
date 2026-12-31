@@ -1,5 +1,5 @@
 import { read, write, path } from "./node_utils.js";
-import { slugify, getAddress, oklchToHex, getCode } from "./utils.js";
+import { slugify, getAddress, oklchToHex, getCode, matchesLocation } from "./utils.js";
 import { INDEX_FILE, REDIRECTS_FILE, emptyIndex, parseIndex, updateIndex, buildRedirectsFile } from "./urlIndex.js";
 import { getPreview } from "./oembed.js";
 import { fetchVideos } from "./youtube.js";
@@ -320,7 +320,10 @@ function writeUrlHistory(records) {
 
 // Minimal, translatable data the JSON-LD (seo.js) needs from a place / an event, kept apart in
 // the page's `seo` frontmatter key. Deliberately small: no sections, no place sections.
-const seoPlace = (p) => (p && p.name ? { id: p.id, name: p.name, geo: p.geo, address: p.address, image: p.images?.[0] || p.image } : undefined);
+const seoPlace = (p) =>
+  p && p.name
+    ? { id: p.id, name: p.name, fullName: p.fullName, geo: p.geo, address: p.address, googlePlaceId: p.googlePlaceId, image: p.images?.[0] || p.image }
+    : undefined;
 const seoEvent = (ev) => ({
   id: ev.id, type: ev.type, title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, byweek: ev.byweek,
   notes: ev.notes, images: ev.images, language: ev.language, locations: ev.locations, place: seoPlace(ev.place),
@@ -428,7 +431,14 @@ async function run() {
       slug,
       home: false,
       group: "templos",
-      seo: { place: seoPlace(place) },
+      seo: {
+        place: seoPlace(place),
+        // Same rule as the page's visible event list (location:<name>, by name on purpose): a place such as
+        // "Nuestra Señora del Rosario (Bera)" belongs to "Bera" too. `placeEvents`, not `events`: summary.js
+        // and the poster treat `seo.events` as an event-type page.
+        places: places.filter((q) => q?.name && q !== place && matchesLocation({ locations: [q.name] }, place.name)).map(seoPlace),
+        placeEvents: calendar.filter((ev) => ev && matchesLocation(ev, place.name)).map(seoEvent),
+      },
     }, place.id && `place:${place.id}`));
   }
 
