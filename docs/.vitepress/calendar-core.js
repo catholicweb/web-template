@@ -1,6 +1,8 @@
 // Pure calendar logic (no fs / ical.js) so the browser preview can recompute
 // native events from an unsaved config. ICS import + file output live in calendar.js.
 
+import { rruleTokens, seasonMonths } from "./recurrence.js";
+
 // Normalizes an ICS recurrence option against the subset this factory
 // understands (FREQ/BYDAY/BYMONTH/BYMONTHDAY/BYWEEK). When FREQ is ambiguous it
 // heuristically infers WEEKLY (has a BYDAY) or MONTHLY (mentions a "WEEKn") —
@@ -12,7 +14,8 @@ export function intersectOptions(options, field) {
     BYDAY: ["MO", "TU", "WE", "TH", "FR", "SA", "SU", "1MO", "-1FR" /* etc */],
     BYMONTH: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     BYMONTHDAY: Array.from({ length: 31 }, (_, i) => i + 1),
-    BYWEEK: ["WEEK1", "WEEK2", "WEEK3", "WEEK4", "WEEK5"],
+    BYWEEK: ["WEEK1", "WEEK2", "WEEK3", "WEEK4", "WEEK5", "WEEKLAST"],
+    SEASON: ["SUMMER", "WINTER"],
     // Añade más campos según necesites
   };
   const validSet = new Set(validValues[field]);
@@ -24,7 +27,7 @@ export function intersectOptions(options, field) {
     return valid.map((opt) => weekMatch[1] + opt);
   }*/
   if (field == "FREQ" && !valid.length) {
-    const weekMatch = options.join(",").match(/WEEK(\d+)/);
+    const weekMatch = options.join(",").match(/WEEK(\d+|LAST)/);
     if (weekMatch) return ["MONTHLY"];
 
     const validBYDAYS = new Set(validValues["BYDAY"]);
@@ -256,6 +259,9 @@ export function buildEvents(config, now = new Date()) {
       images: toArray(e.images),
       byday: intersectOptions(toArray(e.rrule), "BYDAY"),
       byweek: intersectOptions(toArray(e.rrule), "BYWEEK"),
+      // Summer / winter timetable: the token(s) and the months they limit the event to (none: all year).
+      season: intersectOptions(toArray(e.rrule), "SEASON"),
+      bymonth: seasonMonths(rruleTokens(e.rrule)) ?? [],
       notes: toArray(e.notes || e.description),
       language: e.language || null,
       locations: toArray(e.location).map((id) => findPlaceName(id, config)),

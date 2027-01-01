@@ -2,16 +2,18 @@
 // away" logic. No fs / node / vue imports, so it is unit-testable and the live preview can use it.
 //
 // Input: the grouped tree built by groupEvents (utils.js). Its last level holds one small
-// stub per event: `{ link?, dates?, byweek? }`. Together with where the line sits (the keys of
+// stub per event: `{ link?, dates?, byweek?, bymonth? }`. Together with where the line sits (the keys of
 // its path: an ISO date, or weekdays like "SA" / "MO,TU,WE,TH,FR", at whatever level the
 // ordering puts them) that is all it takes to know:
 //   today   the line happens today (by default only dated lines, see HIGHLIGHT_RECURRING_TODAY)
-//   muted   the line only happens on certain weeks of the month, and not in the next 7 days
+//   muted   the line only happens on certain weeks of the month (or in a season: the summer / winter
+//           timetable), and not in the next 7 days
 //   far     the line starts after the horizon (`months` from today)
 //
 // Week of the month = the nth occurrence of the weekday in the month (day 1-7 -> 1, 8-14 -> 2...),
-// the same meaning ics.js gives to `WEEKn`, so the page and the .ics export agree.
+// or the last one (`WEEKLAST`), the same meaning ics.js gives them, so the page and the .ics export agree.
 import { stripIndex, toArray } from "./utils.js";
+import { inMonthWeeks, weekOrdinal } from "./recurrence.js";
 
 // Lines of recurring events (every Saturday, 1st Sunday...) are not marked as "today" for now,
 // only dated ones are. Set to true to try the weekday highlight too (the logic is all here).
@@ -36,7 +38,6 @@ const addDays = (iso, n) => {
   d.setDate(d.getDate() + n);
   return toISODay(d);
 };
-const weekOfMonth = (date) => Math.ceil(date.getDate() / 7);
 
 // Last day (ISO) that is still inside the horizon: today + `months`, as withinHorizon() does.
 export function horizonLimit(today, months) {
@@ -54,11 +55,11 @@ export function rowKind(key) {
   return { type: "other" };
 }
 
-const weeksOf = (stub) =>
-  toArray(stub?.byweek)
-    .map((w) => /^WEEK([1-5])$/i.exec(String(w).trim())?.[1])
-    .filter(Boolean)
-    .map(Number);
+// Ordinals of the weeks a stub is limited to: 1..5, and -1 for the last one.
+const weeksOf = (stub) => toArray(stub?.byweek).map(weekOrdinal).filter((n) => n !== null);
+
+// Months (1-12) of the season a stub is limited to.
+const monthsOf = (stub) => toArray(stub?.bymonth).map(Number).filter((m) => m >= 1 && m <= 12);
 
 const startOf = (stub) => toArray(stub?.dates).filter((d) => ISO_DAY.test(d)).sort()[0] || "";
 
@@ -67,6 +68,12 @@ const startOf = (stub) => toArray(stub?.dates).filter((d) => ISO_DAY.test(d)).so
 function restrictedWeeks(stubs) {
   if (!stubs.every((s) => weeksOf(s).length)) return null;
   return new Set(stubs.flatMap(weeksOf));
+}
+
+// The months a line is limited to (a summer / winter timetable), or null when it happens all year.
+function restrictedMonths(stubs) {
+  if (!stubs.every((s) => monthsOf(s).length)) return null;
+  return new Set(stubs.flatMap(monthsOf));
 }
 
 // Every stub under one line: { "<extra info>": [stub, ...] }.
@@ -93,21 +100,24 @@ export function lineStatus(path, stubs, today, months = 0, { recurring = HIGHLIG
   const list = stubs?.length ? stubs : [{}];
   const starts = list.map(startOf);
   const weeks = restrictedWeeks(list);
+  const inMonths = restrictedMonths(list); // the season's months (`months` below is the horizon)
 
   // Does a recurring line happen on this day? It starts on its first date, when it has one.
   const recursOn = (iso) => {
     if (where.type !== "days") return false;
     const day = fromISODay(iso);
-    return where.days.includes(DAY_CODES[day.getDay()]) && (!weeks || weeks.has(weekOfMonth(day))) && starts.some((s) => !s || s <= iso);
+    const inWeek = !weeks || inMonthWeeks(day.getFullYear(), day.getMonth() + 1, day.getDate(), [...weeks]);
+    const inSeason = !inMonths || inMonths.has(day.getMonth() + 1);
+    return where.days.includes(DAY_CODES[day.getDay()]) && inWeek && inSeason && starts.some((s) => !s || s <= iso);
   };
 
   // A dated line: its row is the date, or (when no key says so) its events list the date.
   const datedToday = where.type === "date" ? where.iso === today : where.type === "other" && list.some((s) => toArray(s.dates).includes(today));
   const isToday = datedToday || (recurring && recursOn(today));
 
-  // Only week-restricted recurring lines fade out: they are the ones that are "not this week".
+  // Only week- or season-restricted recurring lines fade out: they are the ones that are "not this week".
   const upcoming = Array.from({ length: 7 }, (_, i) => addDays(today, i)).some(recursOn);
-  const muted = where.type === "days" && !!weeks && !upcoming;
+  const muted = where.type === "days" && !!(weeks || inMonths) && !upcoming;
 
   let far = false;
   if (months > 0) {

@@ -31,9 +31,9 @@ function eventHref(event) {
 
           <div class="space-y-2 text-sm">
             <p class="location-mark" v-if="event.locations.join()" >{{ event.locations.join(", ") }}</p>
-            <p class="calendar-mark" v-if="[...formatWeekdays(event.byday), ...event.byweek, ...event.dates].filter(Boolean).join()">
+            <p class="calendar-mark" v-if="[...formatWeekdays(event.byday), ...event.byweek, ...(event.season ?? []), ...event.dates].filter(Boolean).join()">
               {{
-                [...formatWeekdays(event.byday), ...event.byweek, ...event.dates]
+                [...formatWeekdays(event.byday), ...event.byweek, ...(event.season ?? []), ...event.dates]
                   .filter(Boolean)
                   .map((i) => formatDate(i, $frontmatter.lang))
                   .join(", ")
@@ -72,7 +72,7 @@ function eventHref(event) {
               </h2>
               <div v-if="event.locations?.length || event.dates?.length || event.byday?.length || event.byweek?.length || event.times?.length" class="flex flex-wrap gap-3 text-xs md:text-sm opacity-90">
                 <span v-if="event.locations?.length && event.locations[0] != ''" class="location-mark">{{ event.locations.join(", ") }}</span>
-                <span v-if="[...formatWeekdays(event.byday), ...event.byweek, ...event.dates].filter(Boolean).length" class="calendar-mark">{{ [...formatWeekdays(event.byday), ...event.byweek, ...event.dates].filter(Boolean).map((i) => formatDate(i, $frontmatter.lang)).join(", ") }}</span>
+                <span v-if="[...formatWeekdays(event.byday), ...event.byweek, ...(event.season ?? []), ...event.dates].filter(Boolean).length" class="calendar-mark">{{ [...formatWeekdays(event.byday), ...event.byweek, ...(event.season ?? []), ...event.dates].filter(Boolean).map((i) => formatDate(i, $frontmatter.lang)).join(", ") }}</span>
                 <span v-if="event.times?.length" class="time-mark">{{ event.times.join(", ") }}</span>
               </div>
             </div>

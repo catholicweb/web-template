@@ -3,6 +3,7 @@
 // flat model PosterMode.vue draws. No DOM, no Vue: unit-testable.
 import { getCode, slugify } from "../../utils.js";
 import { posterLabels } from "./posterLabels.js";
+import { weekOrdinal } from "../../recurrence.js";
 import { qrSvgData } from "./qr.js";
 import { asPhone, asEmail } from "../../contacts.js";
 
@@ -72,8 +73,12 @@ export function describeRecurrence(event, code, labels = posterLabels(code)) {
     .filter(Boolean);
   if (!days.length) return "";
   let text = `${labels.every} ${list(code, days)}`;
-  const weeks = (event?.byweek ?? []).map((w) => /^WEEK(\d)$/i.exec(String(w))?.[1]).filter(Boolean);
+  const ordinals = (event?.byweek ?? []).map(weekOrdinal).filter((n) => n !== null);
+  const weeks = ordinals.filter((n) => n > 0).map(String);
   if (weeks.length) text += ` · ${labels.weeks.replace("{n}", list(code, weeks))}`;
+  if (ordinals.includes(-1)) text += ` · ${labels.lastWeek}`;
+  // One season only: both (or none) is all year.
+  if (event?.season?.length === 1) text += ` · ${labels[String(event.season[0]).toLowerCase()] ?? ""}`.replace(/ · $/, "");
   return text;
 }
 

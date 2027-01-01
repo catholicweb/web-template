@@ -3,6 +3,7 @@
 // times next to the site's own. Nothing is compared here, so the editor and the monthly email
 // can each diff against the data they trust.
 import fs from "fs";
+import { inMonthWeeks, weekOrdinal } from "./recurrence.js";
 
 const API = "https://misas.org/api";
 const OUT = "./docs/public/misas-check.json";
@@ -54,8 +55,10 @@ export function occursOn(ev, date) {
   if (dates.includes(date)) return true;
   const d = new Date(date);
   if (!list(ev.byday).some((r) => String(r).toUpperCase() === DAYS[d.getUTCDay()])) return false;
-  const weeks = list(ev.byweek).map((w) => String(w).toUpperCase()).filter((w) => /^WEEK[1-5]$/.test(w));
-  if (weeks.length && !weeks.includes(`WEEK${Math.ceil(d.getUTCDate() / 7)}`)) return false;
+  const weeks = list(ev.byweek).map(weekOrdinal).filter((n) => n !== null);
+  if (!inMonthWeeks(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), weeks)) return false;
+  // A summer / winter timetable only happens in its months.
+  if (list(ev.bymonth).length && !list(ev.bymonth).includes(d.getUTCMonth() + 1)) return false;
   // A recurring event with upcoming dates starts at the first one.
   return !dates.length || date >= dates[0];
 }
@@ -126,7 +129,8 @@ const misasWeeks = (m) => [
   ...[].concat(m.weeks_negative || []).map(Number).filter(Boolean).map((w) => -Math.abs(w)),
 ];
 
-const weeksOf = (ev) => list(ev.byweek).map((w) => Number(/^WEEK([1-5])$/i.exec(String(w))?.[1])).filter(Boolean);
+// misas.org writes "last" as a negative week, like this (-1).
+const weeksOf = (ev) => list(ev.byweek).map(weekOrdinal).filter((n) => n !== null);
 
 /** The content of misas-check.json, or null when there is nothing to check. Throws if misas.org fails. */
 export async function checkMisas(config, events, { now = new Date(), fetchFn = fetch, pages } = {}) {

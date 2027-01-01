@@ -39,12 +39,18 @@ All times are `Europe/Madrid`. No end time is published.
 | Every 2 weeks on Sunday | `"P2W"`, `byDay`, and `startDate`: one of the Sundays it happens |
 | Second Monday of the month | `"P1M"`, `"byDay": "2MO"` |
 | First and third Friday | `"P1M"`, `"byDay": ["1FR", "3FR"]` |
-| Last Friday | `"P1M"`, `"byDay": "-1FR"` |
+| Last Friday (the last 7 days of the month) | `"P1M"`, `"byDay": "-1FR"` |
+| Summer timetable (July and August) | `"P1W"`, `byDay`, `"byMonth": [7, 8]`, plus `name` and `identifier` (see below) |
 | Day 15 of each month | `"P1M"`, `"byMonthDay": 15` |
 | Every 2 February | `"P1Y"`, `"byMonth": 2`, `"byMonthDay": 2` |
 | Daily | `"P1D"` |
 
 - `2MO` / `-1FR` is the `BYDAY` notation of iCalendar (RFC 5545). `byMonthWeek` is not used.
+- **Summer / winter timetables.** A celebration with a different time in summer has one `Schedule` per timetable
+  (they do not replace each other: add them up). Summer is `byMonth: [7, 8]` (July and August), winter is
+  the other ten months. The schedule has a `name` (`Summer schedule` / `Winter schedule`) for people and an
+  `identifier` (`PropertyValue`, `propertyID` `season`, `value` `summer` | `winter`) to read by machine. It is
+  the parish's own timetable, not the clock change. `byMonth` is the normative part.
 - `startDate` / `endDate`, when present, are the first and last day the schedule applies (both included).
   With an interval above 1 (`P2W`, `P3M`…), count the interval from `startDate`.
 - `exceptDate`: days on which **that schedule** does not happen. A moved celebration is an exception
