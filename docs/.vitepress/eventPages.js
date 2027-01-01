@@ -215,6 +215,8 @@ function typeCard(type, link) {
     locations: [],
     byday: [],
     byweek: [],
+    season: [],
+    bymonth: [],
     dates: [],
     times: [],
     notes: [],

@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import ICAL from "ical.js";
 import { buildDefaultMap, buildTypeTitles, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
 import { buildRules, matches, parseDate, parseTime } from "./ics.js";
+import { isWeekToken, seasonMonths, seasonOf } from "./recurrence.js";
 import { toIsoWithOffset, parseGeo } from "./seo.js";
 import { slugify } from "./utils.js";
 import { TYPE_URIS, postalAddress } from "./schemaShared.js";
@@ -28,6 +29,8 @@ const SCHEMA = "https://schema.org/";
 const CHECK_DAYS = 800; // how far ahead an imported rule is compared with its schedule
 const EDITOR_EPOCH = "2020-01-06"; // the editor's anchor for "biweekly" without a date
 const WEEKDAY = /^([+-]?\d)?(mo|tu|we|th|fr|sa|su)$/;
+// Names of the seasons' schedules. `identifier` (propertyID "season") is the key to read; the name is for people.
+const SEASON_NAMES = { summer: "Summer schedule", winter: "Winter schedule" };
 
 // Language names (as the editor lets people type them) -> BCP 47. Never guess from the first two letters:
 // "Gallego" would be "ga" (Irish) and "Portugués" "po".
@@ -89,11 +92,11 @@ export function nativeDays(e, window, warn = () => {}) {
 
   if (tokens.length) {
     const has = (t) => tokens.includes(t);
-    const weeks = tokens.filter((t) => /^week[1-5]$/.test(t));
+    const weeks = tokens.filter(isWeekToken);
     // "ve" (vigil) is published on Saturdays. Eves of holy days are not known.
     const weekdays = tokens.filter((t) => WEEKDAY.test(t) || t === "ve").map((t) => (t === "ve" ? "SA" : t.toUpperCase()));
     const rules = buildRules(weekdays, weeks);
-    const unknown = tokens.filter((t) => !WEEKDAY.test(t) && !/^(ve|week[1-5]|biweekly|monthly|yearly)$/.test(t));
+    const unknown = tokens.filter((t) => !WEEKDAY.test(t) && !/^(ve|week[1-5]|weeklast|summer|winter|biweekly|monthly|yearly)$/.test(t));
     if (unknown.length) warn(`unknown recurrence "${unknown.join(", ")}"`);
     if (has("ve")) warn("vigil published on Saturdays only, not on the eves of holy days");
 
@@ -103,16 +106,18 @@ export function nativeDays(e, window, warn = () => {}) {
     else if (!start && has("biweekly")) warn('"biweekly" without a date: using the same weeks as the editor');
     if (weeks.length && !rules.length) warn("week of the month without a weekday");
     const anchor = start || EDITOR_EPOCH;
+    const months = seasonMonths(tokens); // summer / winter: the rule only fires in those months
 
     for (let day = window.from; day <= window.to; day = addDays(day, 1)) {
       if (start && day < start) continue;
       const [y, m, d] = day.split("-").map(Number);
+      const inSeason = !months || months.includes(m);
       const activeWeek = !has("biweekly") || Math.round((monday(day) - monday(anchor)) / (7 * DAY_MS)) % 2 === 0;
-      const weekly = activeWeek && matches({ y, m, d }, rules);
+      const weekly = activeWeek && inSeason && matches({ y, m, d }, rules);
       // "biweekly" alone repeats on the weekday of its date
-      const fortnight = has("biweekly") && start && !weekdays.length && activeWeek && new Date(ms(day)).getUTCDay() === new Date(ms(anchor)).getUTCDay();
+      const fortnight = has("biweekly") && start && !weekdays.length && activeWeek && inSeason && new Date(ms(day)).getUTCDay() === new Date(ms(anchor)).getUTCDay();
       // With "which weekday of the month" (week2, -1su), "monthly" only restates it.
-      const monthly = has("monthly") && !rules.some((r) => r.n !== null) && start && day.slice(8) === start.slice(8);
+      const monthly = has("monthly") && !rules.some((r) => r.n !== null) && start && inSeason && day.slice(8) === start.slice(8);
       const yearly = has("yearly") && start && day.slice(5) === start.slice(5);
       if (weekly || fortnight || monthly || yearly) days.add(day);
     }
@@ -171,10 +176,13 @@ export function nativeSeries(e, window, warn = () => {}) {
   if (!tokens.length) return { atoms: [], dates: single(explicit), except };
 
   const has = (t) => tokens.includes(t);
-  const weeks = tokens.filter((t) => /^week[1-5]$/.test(t));
+  const weeks = tokens.filter(isWeekToken);
   const weekdays = tokens.filter((t) => WEEKDAY.test(t) || t === "ve").map((t) => (t === "ve" ? "SA" : t.toUpperCase()));
   const rules = buildRules(weekdays, weeks);
   const start = explicit[0];
+  // A season limits every rule to its months, except "yearly" (a feast keeps its own month).
+  const months = seasonMonths(tokens);
+  const season = seasonOf(tokens);
 
   if (has("biweekly") && rules.some((r) => r.n !== null)) {
     warn(`rule too complex for a schedule: dates listed up to ${window.to}`);
@@ -183,7 +191,7 @@ export function nativeSeries(e, window, warn = () => {}) {
 
   const atoms = [];
   const push = (rule, from = start) => {
-    const atom = { n: 1, except, ...rule };
+    const atom = { n: 1, except, ...(months && rule.unit !== "Y" ? { byMonth: months, season } : {}), ...rule };
     if (atom.n > 1) atom.startDate = from; // any active week fixes the phase
     const first = atom.n > 1 || start ? firstFiring(atom, from) : null;
     // every week / month: one shared start, so weekdays stay together in one schedule
@@ -360,7 +368,7 @@ export function icsSeries(text, window, warn = () => {}) {
   return out;
 }
 
-const ruleKey = (a, time) => JSON.stringify([time, a.n, a.unit, a.byDay, a.byMonthDay, a.byMonth, a.n > 1 ? phase(a, a.startDate) : 0]);
+const ruleKey = (a, time) => JSON.stringify([time, a.n, a.unit, a.byDay, a.byMonthDay, a.byMonth, a.season, a.n > 1 ? phase(a, a.startDate) : 0]);
 
 /** Joins the same rule coming from two sources, then weekdays that share everything else. */
 function toSchedules(entries, today) {
@@ -398,7 +406,7 @@ function toSchedules(entries, today) {
   const grouped = new Map();
   for (const s of merged) {
     const { n, unit, byDay, byMonthDay, byMonth } = s.rule;
-    const key = JSON.stringify([s.time, n, unit, byMonthDay, byMonth, s.startDate, s.endDate, byDay?.startsWith(SCHEMA), n > 1 && byDay]);
+    const key = JSON.stringify([s.time, n, unit, byMonthDay, byMonth, s.rule.season, s.startDate, s.endDate, byDay?.startsWith(SCHEMA), n > 1 && byDay]);
     const g = grouped.get(byDay ? key : ruleKey(s.rule, s.time));
     if (g) {
       g.days.push(byDay);
@@ -410,6 +418,8 @@ function toSchedules(entries, today) {
   return [...grouped.values()]
     .map(({ rule, time, startDate, endDate, days, except }) => ({
       "@type": "Schedule",
+      name: rule.season ? SEASON_NAMES[rule.season] : undefined,
+      identifier: rule.season ? { "@type": "PropertyValue", propertyID: "season", value: rule.season } : undefined,
       repeatFrequency: `P${rule.n}${rule.unit}`,
       byDay: days.length ? list(days.sort((a, b) => cmp(order(a), order(b)))) : undefined,
       byMonthDay: rule.byMonthDay ? list(rule.byMonthDay) : undefined,

@@ -21,7 +21,8 @@ const withoutAppends = (field) =>
 const weekdayRank = (key) => WEEKDAY_CODES.indexOf(stripIndex(key).split(",")[0]);
 
 // What the last grouping level keeps of an event: `link` (when it has its own page), its
-// `dates` and its `byweek` (weeks of the month it is limited to). Empty values are left out.
+// `dates`, its `byweek` (weeks of the month it is limited to) and its `bymonth` (months of its season).
+// Empty values are left out.
 function stubOf(event) {
   const stub = {};
   if (event.link) stub.link = event.link;
@@ -29,6 +30,8 @@ function stubOf(event) {
   if (dates.length) stub.dates = dates;
   const weeks = toArray(event.byweek);
   if (weeks.length) stub.byweek = weeks;
+  const months = toArray(event.bymonth);
+  if (months.length) stub.bymonth = months;
   return stub;
 }
 
@@ -139,6 +142,9 @@ export function toArray(value) {
 function fieldValues(obj, key) {
   if (key == "weekday") return weekday(obj.byday);
   if (key == "byday") return formatWeekdays(obj.byday);
+  // `byweek` is "when inside the month / the year": the weeks of the month and the season (summer / winter
+  // timetable), so every ordering that shows the weeks (also the ones saved in the sites) shows the season.
+  if (key == "byweek") return [...toArray(obj.byweek), ...toArray(obj.season)];
   return toArray(obj[key]);
 }
 
@@ -384,6 +390,9 @@ function tr(str, lang = "Español:es") {
       week3: "3. astea",
       week4: "4. astea",
       week5: "5. astea",
+      weeklast: "Azken astea",
+      summer: "Udako ordutegia",
+      winter: "Neguko ordutegia",
     },
     es: {
       mo: "Lunes",
@@ -402,6 +411,9 @@ function tr(str, lang = "Español:es") {
       week3: "3ª semana",
       week4: "4ª semana",
       week5: "5ª semana",
+      weeklast: "Última semana",
+      summer: "Horario de verano",
+      winter: "Horario de invierno",
     },
     ca: {
       mo: "Dilluns",
@@ -420,6 +432,9 @@ function tr(str, lang = "Español:es") {
       week3: "3a setmana",
       week4: "4a setmana",
       week5: "5a setmana",
+      weeklast: "Darrera setmana",
+      summer: "Horari d'estiu",
+      winter: "Horari d'hivern",
     },
     en: {
       mo: "Monday",
@@ -438,6 +453,9 @@ function tr(str, lang = "Español:es") {
       week3: "3rd week",
       week4: "4th week",
       week5: "5th week",
+      weeklast: "Last week",
+      summer: "Summer schedule",
+      winter: "Winter schedule",
     },
     fr: {
       mo: "Lundi",
@@ -456,6 +474,9 @@ function tr(str, lang = "Español:es") {
       week3: "3e semaine",
       week4: "4e semaine",
       week5: "5e semaine",
+      weeklast: "Dernière semaine",
+      summer: "Horaire d'été",
+      winter: "Horaire d'hiver",
     },
     de: {
       mo: "Montag",
@@ -474,6 +495,9 @@ function tr(str, lang = "Español:es") {
       week3: "3. Woche",
       week4: "4. Woche",
       week5: "5. Woche",
+      weeklast: "Letzte Woche",
+      summer: "Sommerzeiten",
+      winter: "Winterzeiten",
     },
     it: {
       mo: "Lunedì",
@@ -492,6 +516,9 @@ function tr(str, lang = "Español:es") {
       week3: "3ª settimanae",
       week4: "4ª settimanae",
       week5: "5ª settimanae",
+      weeklast: "Ultima settimana",
+      summer: "Orario estivo",
+      winter: "Orario invernale",
     },
     pt: {
       mo: "Segunda-feira",
@@ -510,6 +537,9 @@ function tr(str, lang = "Español:es") {
       week3: "3ª semana",
       week4: "4ª semana",
       week5: "5ª semana",
+      weeklast: "Última semana",
+      summer: "Horário de verão",
+      winter: "Horário de inverno",
     },
     ro: {
       mo: "Luni",
@@ -528,6 +558,9 @@ function tr(str, lang = "Español:es") {
       week3: "A treia săptămână",
       week4: "A patra săptămână",
       week5: "A cincea săptămână",
+      weeklast: "Ultima săptămână",
+      summer: "Program de vară",
+      winter: "Program de iarnă",
     },
     ar: {
       mo: "الاثنين",
@@ -546,6 +579,9 @@ function tr(str, lang = "Español:es") {
       week3: "الأسبوع الثالث من الشهر",
       week4: "الأسبوع الرابع من الشهر",
       week5: "الأسبوع الخامس من الشهر",
+      weeklast: "الأسبوع الأخير من الشهر",
+      summer: "التوقيت الصيفي",
+      winter: "التوقيت الشتوي",
     },
     bg: {
       mo: "Понеделник",
@@ -564,6 +600,9 @@ function tr(str, lang = "Español:es") {
       week3: "Трета седмица",
       week4: "Четвърта седмица",
       week5: "Пета седмица",
+      weeklast: "Последна седмица",
+      summer: "Лятно разписание",
+      winter: "Зимно разписание",
     },
   };
   return map[langCode]?.[str.toLowerCase()] || str;

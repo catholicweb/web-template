@@ -325,7 +325,7 @@ const seoPlace = (p) =>
     ? { id: p.id, name: p.name, fullName: p.fullName, geo: p.geo, address: p.address, googlePlaceId: p.googlePlaceId, image: p.images?.[0] || p.image }
     : undefined;
 const seoEvent = (ev) => ({
-  id: ev.id, type: ev.type, title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, byweek: ev.byweek,
+  id: ev.id, type: ev.type, title: ev.title, dates: ev.dates, times: ev.times, byday: ev.byday, byweek: ev.byweek, season: ev.season, bymonth: ev.bymonth,
   notes: ev.notes, images: ev.images, language: ev.language, locations: ev.locations, place: seoPlace(ev.place),
 });
 const SEO_ROBOTS = (siteurl) => `User-agent: *\nAllow: /\n${siteurl ? `\nSitemap: ${siteurl.replace(/\/$/, "")}/sitemap.xml\n` : ""}`;

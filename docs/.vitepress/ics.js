@@ -3,6 +3,7 @@
 // to docs/public/calendar.ics. The file imports cleanly into Google Calendar
 // (Settings → Import & export) and can also be subscribed to by URL.
 import crypto from "node:crypto";
+import { weekOrdinal } from "./recurrence.js";
 
 const TZ = "Europe/Madrid";
 const DEFAULT_DURATION_MIN = 60; // events carry a start time only
@@ -43,14 +44,11 @@ const fromUTC = (dt) => ({ y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: d
 const addDays = (date, n) => fromUTC(new Date(utc(date).getTime() + n * 86400000));
 const daysInMonth = ({ y, m }) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
-// byday: ["SU","MO", "3SA"...]; byweek: ["WEEK1","WEEK3"...] (events' own format).
-// Returns [{n, day}] where n is the nth occurrence in the month (or null = every).
+// byday: ["SU","MO", "3SA"...]; byweek: ["WEEK1","WEEK3","WEEKLAST"...] (events' own format).
+// Returns [{n, day}] where n is the nth occurrence in the month (negative: from the end, -1 = the
+// last one) or null = every.
 export function buildRules(byday = [], byweek = []) {
-  const weeks = byweek
-    .map((w) => /^WEEK(\d)$/i.exec(String(w).trim())?.[1])
-    .filter(Boolean)
-    .map(Number)
-    .filter((n) => n >= 1 && n <= 5);
+  const weeks = byweek.map(weekOrdinal).filter((n) => n !== null);
   const rules = [];
   for (const raw of byday) {
     const m = /^([+-]?\d)?(MO|TU|WE|TH|FR|SA|SU)$/i.exec(String(raw).trim());
@@ -63,25 +61,27 @@ export function buildRules(byday = [], byweek = []) {
   return rules;
 }
 
-export function matches(date, rules) {
+// `months`: the months (1-12) the rules are limited to (a season), or null for all of them.
+export function matches(date, rules, months = null) {
+  if (months && !months.includes(date.m)) return false;
   const day = DAY_CODES[utc(date).getUTCDay()];
   const nth = Math.ceil(date.d / 7);
   const fromEnd = Math.ceil((daysInMonth(date) - date.d + 1) / 7);
   return rules.some((r) => r.day === day && (r.n === null || (r.n > 0 ? r.n === nth : -r.n === fromEnd)));
 }
 
-function firstOccurrence(from, rules) {
+function firstOccurrence(from, rules, months) {
   for (let i = 0; i < 400; i++) {
     const d = addDays(from, i);
-    if (matches(d, rules)) return d;
+    if (matches(d, rules, months)) return d;
   }
   return null;
 }
 
-function rruleOf(rules) {
+function rruleOf(rules, months) {
   const byday = [...new Set(rules.map((r) => `${r.n ?? ""}${r.day}`))].join(",");
   const freq = rules.some((r) => r.n !== null) ? "MONTHLY" : "WEEKLY";
-  return `FREQ=${freq};BYDAY=${byday}`;
+  return `FREQ=${freq};BYDAY=${byday}${months ? `;BYMONTH=${months.join(",")}` : ""}`;
 }
 
 const escapeText = (s) =>
@@ -165,15 +165,16 @@ export function buildICS(events = [], { calendarName = "", siteUrl = "", now = n
       .filter(Boolean)
       .sort((a, b) => dayKey(a).localeCompare(dayKey(b)));
     const rules = buildRules(ev.byday || [], ev.byweek || []);
+    const months = ev.bymonth?.length ? ev.bymonth : null; // a season (summer / winter timetable)
     if (!dates.length && !rules.length) continue; // nothing we can place in time
 
     let start = dates[0];
-    if (rules.length) start = firstOccurrence(dates[0] || today, rules) || start;
+    if (rules.length) start = firstOccurrence(dates[0] || today, rules, months) || start;
     if (!start) continue;
 
-    const rrule = rules.length ? rruleOf(rules) : null;
+    const rrule = rules.length ? rruleOf(rules, months) : null;
     // Extra dates that the recurrence rule will not generate by itself.
-    const rdates = dates.filter((d) => dayKey(d) !== dayKey(start) && !(rules.length && matches(d, rules)));
+    const rdates = dates.filter((d) => dayKey(d) !== dayKey(start) && !(rules.length && matches(d, rules, months)));
     const exdates = rules.length ? (ev.exceptions || []).map(parseDate).filter(Boolean) : [];
 
     const times = (ev.times || []).map(parseTime).filter(Boolean);

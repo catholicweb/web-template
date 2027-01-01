@@ -4,14 +4,14 @@
 import { getCode } from "../../utils.js";
 
 const POSTER = {
-  en: { every: "Every", weeks: "week {n} of the month", register: "Registration open", info: "More information", signup: "Sign up here", more: "and more dates" },
-  es: { every: "Cada", weeks: "semana {n} del mes", register: "Inscripción abierta", info: "Más información", signup: "Inscríbete aquí", more: "y más fechas" },
-  eu: { every: "Astero:", weeks: "hileko {n}. astea", register: "Izen-ematea irekita", info: "Informazio gehiago", signup: "Eman izena hemen", more: "eta data gehiago" },
-  ca: { every: "Cada", weeks: "setmana {n} del mes", register: "Inscripció oberta", info: "Més informació", signup: "Inscriu-te aquí", more: "i més dates" },
-  fr: { every: "Chaque", weeks: "semaine {n} du mois", register: "Inscriptions ouvertes", info: "Plus d'informations", signup: "Inscrivez-vous ici", more: "et d'autres dates" },
-  de: { every: "Jeden", weeks: "Woche {n} des Monats", register: "Anmeldung möglich", info: "Mehr Infos", signup: "Hier anmelden", more: "und weitere Termine" },
-  it: { every: "Ogni", weeks: "settimana {n} del mese", register: "Iscrizioni aperte", info: "Maggiori informazioni", signup: "Iscriviti qui", more: "e altre date" },
-  pt: { every: "Toda", weeks: "semana {n} do mês", register: "Inscrições abertas", info: "Mais informações", signup: "Inscreva-se aqui", more: "e mais datas" },
+  en: { every: "Every", weeks: "week {n} of the month", lastWeek: "last week of the month", summer: "summer schedule", winter: "winter schedule", register: "Registration open", info: "More information", signup: "Sign up here", more: "and more dates" },
+  es: { every: "Cada", weeks: "semana {n} del mes", lastWeek: "última semana del mes", summer: "horario de verano", winter: "horario de invierno", register: "Inscripción abierta", info: "Más información", signup: "Inscríbete aquí", more: "y más fechas" },
+  eu: { every: "Astero:", weeks: "hileko {n}. astea", lastWeek: "hileko azken astea", summer: "udako ordutegia", winter: "neguko ordutegia", register: "Izen-ematea irekita", info: "Informazio gehiago", signup: "Eman izena hemen", more: "eta data gehiago" },
+  ca: { every: "Cada", weeks: "setmana {n} del mes", lastWeek: "darrera setmana del mes", summer: "horari d'estiu", winter: "horari d'hivern", register: "Inscripció oberta", info: "Més informació", signup: "Inscriu-te aquí", more: "i més dates" },
+  fr: { every: "Chaque", weeks: "semaine {n} du mois", lastWeek: "dernière semaine du mois", summer: "horaire d'été", winter: "horaire d'hiver", register: "Inscriptions ouvertes", info: "Plus d'informations", signup: "Inscrivez-vous ici", more: "et d'autres dates" },
+  de: { every: "Jeden", weeks: "Woche {n} des Monats", lastWeek: "letzte Woche des Monats", summer: "Sommerzeiten", winter: "Winterzeiten", register: "Anmeldung möglich", info: "Mehr Infos", signup: "Hier anmelden", more: "und weitere Termine" },
+  it: { every: "Ogni", weeks: "settimana {n} del mese", lastWeek: "ultima settimana del mese", summer: "orario estivo", winter: "orario invernale", register: "Iscrizioni aperte", info: "Maggiori informazioni", signup: "Iscriviti qui", more: "e altre date" },
+  pt: { every: "Toda", weeks: "semana {n} do mês", lastWeek: "última semana do mês", summer: "horário de verão", winter: "horário de inverno", register: "Inscrições abertas", info: "Mais informações", signup: "Inscreva-se aqui", more: "e mais datas" },
 };
 
 const PANEL = {

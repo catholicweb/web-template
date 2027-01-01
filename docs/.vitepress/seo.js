@@ -3,6 +3,7 @@ import { siteContacts, siteLinks, intlPhone } from "./contacts.js";
 import { slugify, getCode } from "./utils.js";
 import { getEventFAQ } from "./faq.js";
 import { SITE_TZ } from "./calendar-view.js";
+import { inMonthWeeks, weekOrdinal } from "./recurrence.js";
 import { TYPE_URIS, postalAddress as parseAddress } from "./schemaShared.js";
 
 export { getEventFAQ };
@@ -305,15 +306,26 @@ const locationsOf = (event, config) => {
   return l.length ? l : undefined;
 };
 
+// Summer / winter timetable: the months it is limited to, as the events feed publishes them.
+const SEASON_NAMES = { summer: "Summer schedule", winter: "Winter schedule" };
+
 function schedulePart(event, id) {
   if (!event.byday?.length) return undefined;
+  // Weeks of the month use the RFC 5545 BYDAY text ("1SU", "-1SU" = last Sunday), as events.jsonld does:
+  // schema.org has no property for "the last week", and `byWeek` is not a schema.org property at all.
+  const weeks = (event.byweek ?? []).map(weekOrdinal).filter((n) => n !== null);
+  const byDay = weeks.length
+    ? event.byday.flatMap((d) => weeks.map((n) => `${n}${d}`))
+    : event.byday.map((d) => `https://schema.org/${DAY_NAMES[d]}`);
+  const season = event.season?.length === 1 ? String(event.season[0]).toLowerCase() : undefined;
   return {
     "@type": "Schedule",
     "@id": id,
     name: event.title,
-    repeatFrequency: event.byweek?.length > 0 ? "P1M" : "P1W",
-    byDay: event.byday.map((d) => `https://schema.org/${DAY_NAMES[d]}`),
-    byWeek: event.byweek?.length ? event.byweek.map((w) => Number(String(w).replace("WEEK", ""))) : undefined,
+    description: SEASON_NAMES[season],
+    repeatFrequency: weeks.length ? "P1M" : "P1W",
+    byDay,
+    byMonth: event.bymonth?.length ? event.bymonth : undefined,
     startTime: event.times?.length ? event.times : undefined,
     scheduleTimezone: SITE_TZ,
   };
@@ -334,7 +346,9 @@ function recurringOccurrences(event, now = new Date(), horizonDays = 60) {
   for (let i = 0; i <= horizonDays; i++) {
     const day = new Date(Date.UTC(y, m - 1, d + i));
     if (!event.byday.includes(DAY_CODES[day.getUTCDay()])) continue;
-    if (event.byweek?.length && !event.byweek.includes(`WEEK${Math.ceil(day.getUTCDate() / 7)}`)) continue;
+    const weeks = (event.byweek ?? []).map(weekOrdinal).filter((n) => n !== null);
+    if (!inMonthWeeks(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), weeks)) continue;
+    if (event.bymonth?.length && !event.bymonth.includes(day.getUTCMonth() + 1)) continue;
     const date = day.toISOString().slice(0, 10);
     for (const time of times) out.push({ date, time });
   }
