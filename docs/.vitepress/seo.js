@@ -192,8 +192,15 @@ function pageNodesFor(fm, config, path) {
     mainEntity = { "@id": place["@id"] };
     nodes.push(place);
     // Secondary places ("Ermita de X (Bera)" on the Bera page) and every event held at this place or them.
+    // Two listed places can share a name: their ids must still differ.
+    const usedIds = new Set([url]);
     for (const p of arr(seo.places)) {
-      if (p?.name) nodes.push(churchNode(p, config, `${url}#place-${slugify(p.name)}`, { image: p.image }));
+      if (!p?.name) continue;
+      const stem = `${url}#place-${slugify(p.name)}`;
+      let id = stem;
+      for (let n = 2; usedIds.has(id); n++) id = `${stem}-${n}`;
+      usedIds.add(id);
+      nodes.push(churchNode(p, config, id, { image: p.image }));
     }
     const placeEvents = arr(seo.placeEvents);
     if (placeEvents.length) nodes.push(...pageEventNodes(placeEvents, fm, config, url, undefined, { perEvent: PLACE_PAGE_PER_EVENT, limit: PLACE_PAGE_EVENTS }).nodes);
