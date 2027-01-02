@@ -1,7 +1,7 @@
 // Pure calendar logic (no fs / ical.js) so the browser preview can recompute
 // native events from an unsaved config. ICS import + file output live in calendar.js.
 
-import { rruleTokens, seasonMonths } from "./recurrence.js";
+import { rruleTokens, seasonMonths, isHolyToken, holyDays, holyDatesFor } from "./recurrence.js";
 
 // Normalizes an ICS recurrence option against the subset this factory
 // understands (FREQ/BYDAY/BYMONTH/BYMONTHDAY/BYWEEK). When FREQ is ambiguous it
@@ -209,6 +209,7 @@ export function buildEvents(config, now = new Date()) {
   const defaultMap = buildDefaultMap(config);
   const typeTitles = buildTypeTitles(config);
   const events = [];
+  const holy = holyDays(config);
 
   for (const evt of evSettings.list || []) {
     if (!evt || typeof evt !== "object") continue;
@@ -243,7 +244,7 @@ export function buildEvents(config, now = new Date()) {
 
     const title = e.title || e.summary || "";
     const customFields = e.registration === true ? asCustomFields(e.customFields) : [];
-    events.push({
+    const event = {
       // The editor's own id: stable across title/date edits. Only used to track the
       // event page's URL history (urlIndex.js); undefined for events without one.
       id: evt.id,
@@ -276,7 +277,26 @@ export function buildEvents(config, now = new Date()) {
       // Only for the page builder (createFiles.js strips it afterwards); left out when empty.
       ...(sections.length ? { sections } : {}),
       ...(hasOwn ? { ownContent: own } : {}),
-    });
+    };
+
+    // Holy days (`fe`) and their eves (`ve`) are dates of the site's list, so they are listed as dates. They do not
+    // go into `dates` of a recurring event, though: there the first date is where the recurrence starts. They become
+    // an event of their own (same title, times and place) that the page and the .ics export show as dated lines.
+    const tokens = rruleTokens(e.rrule);
+    if (!tokens.some(isHolyToken)) {
+      events.push(event);
+      continue;
+    }
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    const holyDates = holyDatesFor(tokens, holy).filter((d) => new Date(d) >= today);
+    // what the event says apart from holy days: a weekday, "yearly", a date of its own...
+    if (tokens.some((t) => !isHolyToken(t) && t !== "never") || dates.length) events.push(event);
+    if (holyDates.length) {
+      // No page, sign-up or extra content of its own: those stay with the event above (or are not repeated).
+      const { sections: _s, ownContent: _o, customFields: _c, ...rest } = event;
+      events.push({ ...rest, id: undefined, dates: holyDates, byday: [], byweek: [], season: [], bymonth: [], createPage: false, registration: undefined });
+    }
   }
   return events;
 }

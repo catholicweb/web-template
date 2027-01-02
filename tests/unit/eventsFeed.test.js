@@ -32,8 +32,24 @@ describe("nativeDays", () => {
     expect(days({ rrule: ["su"], date: ["2027-02-21"] })).toEqual(["2027-02-21", "2027-02-28"]);
     expect(days({ rrule: ["never"], date: ["06/01/2027"] })).toEqual(["2027-01-06"]);
   });
-  it("vigil means Saturday", () => {
-    expect(days({ rrule: ["ve"] })[0]).toBe("2027-01-02");
+  it("holy days and their eves come from the site's list, not from a weekday", () => {
+    const holy = { days: ["2027-01-06", "2027-02-10", "2027-05-01"], eves: ["2027-01-05", "2027-02-09", "2027-04-30"] };
+    expect(nativeDays({ rrule: ["fe"] }, window, () => {}, holy)).toEqual(["2027-01-06", "2027-02-10"]);
+    expect(nativeDays({ rrule: ["ve"] }, window, () => {}, holy)).toEqual(["2027-01-05", "2027-02-09"]);
+    expect(nativeDays({ rrule: ["sa", "ve"], except: ["2027-01-05"] }, window, () => {}, holy).slice(0, 3)).toEqual(["2027-01-02", "2027-01-09", "2027-01-16"]);
+    // "ve" alone is no longer Saturday
+    expect(days({ rrule: ["ve"] })).toEqual([]);
+  });
+  it("a season limits the holy days too", () => {
+    const holy = { days: ["2027-01-06", "2027-07-25"], eves: [] };
+    const july = { from: "2027-01-01", to: "2027-12-31" };
+    expect(nativeDays({ rrule: ["fe", "summer"] }, july, () => {}, holy)).toEqual(["2027-07-25"]);
+    expect(nativeDays({ rrule: ["fe", "winter"] }, july, () => {}, holy)).toEqual(["2027-01-06"]);
+  });
+  it("warns when holy days are asked for and the site has no list", () => {
+    const warnings = [];
+    expect(nativeDays({ rrule: ["fe"] }, window, (w) => warnings.push(w))).toEqual([]);
+    expect(warnings.join()).toContain("Festivos");
   });
 });
 

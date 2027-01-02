@@ -21,9 +21,11 @@ single dated events cover; `dataFeedElement`: every place and event in it), publ
 When known, a place has `address` (`PostalAddress`), `geo`, `hasMap` (a Google Maps link) and `identifier` (its
 Google place id, as a `PropertyValue` with `propertyID` `googlePlaceId`).
 
-An `Event` is one of two things:
-- **Recurring**: has `eventSchedule` (one `Schedule` or a list), and no `startDate`.
-- **Single**: has `startDate` (local time with offset) and no `eventSchedule`. It adds to any recurring event.
+An `Event` is one of these:
+- **Recurring**: has `eventSchedule` (one `Schedule` or a list), and no `startDate`. It may also have a
+  `holyDaySchedule` (see [Holy days](#holy-days)).
+- **Single**: has `startDate` (local time with offset) and no `eventSchedule`. It adds to any recurring event,
+  unless it has a `superEvent` (see [Holy days](#holy-days)).
 
 ## Places
 **Every place of the site is listed in the `@graph`, also those with no celebration**: a place that no `Event`
@@ -56,6 +58,32 @@ All times are `Europe/Madrid`. No end time is published.
 - `exceptDate`: days on which **that schedule** does not happen. A moved celebration is an exception
   plus a single event.
 
+## Holy days
+Some celebrations happen on the parish's holy days (solemnities, feasts, holy days of obligation) and on their eves,
+and the days change with the year, the diocese and the town. They are published so that a reader that knows about
+them gets the schedule, and every other reader gets plain dated events.
+
+- **`holyDaySchedule`**: a `Schedule` (or a list) on the recurring event, next to `eventSchedule`. It has
+  `"repeatFrequency": "P1D"` and a `byDay` that is the `@id` of a `DayOfWeek` node in the same `@graph`:
+  `…/events.jsonld#HolyDay` (the holy days) or `…/events.jsonld#HolyDayEve` (the evening before each one). Both can be
+  in one `byDay` list. The rest (`startTime`, `exceptDate`, `byMonth` for a summer / winter timetable…) is as in any
+  schedule. It is a separate key on purpose: a reader that expands `eventSchedule` without knowing `HolyDay` would
+  otherwise read "every day".
+- **The `HolyDay` / `HolyDayEve` node** has a `name`, a `description` and `date`: the days it stands for (only the
+  ones still to come, `YYYY-MM-DD`). The schedule applies on each of them. The node is not a celebration: it is not in
+  `dataFeedElement`.
+- **Dated copies.** For the next 90 days every holy day of the schedule is also published as a single event
+  (`startDate`) whose `superEvent` is the event that has the `holyDaySchedule`. **A reader that expands
+  `holyDaySchedule` must skip the single events that have that `superEvent`**: they are the same celebrations. A reader
+  that does not know the schedule uses them as any single event.
+- A holy day that falls on a day the same event already has at that time (a holy Sunday, for an event that
+  also repeats on Sundays) is one celebration: it is not published again as a dated copy.
+- `exceptDate` on a `holyDaySchedule` removes that day from the schedule and from the dated copies.
+- The terms `holyDaySchedule` and `date` are defined in the feed's `@context`. The context is a plain
+  `"https://schema.org"` when the feed has no holy days.
+- Holy days are **not** inferred from weekdays: an event that repeats on Sundays does not happen on a holy Monday,
+  and a Monday-to-Friday event does happen on a holy Wednesday, unless the calendar says otherwise (`exceptDate`).
+
 ## Updating
 - **Each download replaces the previous one.** Download it once a day.
 - If the request fails, keep your last copy.
@@ -68,5 +96,8 @@ All times are `Europe/Madrid`. No end time is published.
 ## Known limits
 - Rules a schedule cannot express (possible in imported calendars) are listed as single events,
   only for the next 90 days.
-- Masses on holy days appear only if they are entered in the calendar: "Sundays and holidays" repeats on Sundays.
-- A vigil ("vísperas") repeats on Saturdays; eves of holy days are not inferred.
+- Masses on holy days appear only if the calendar event says so (recurrence "Festivos"). The site's list of holy
+  days is entered by hand (Eventos > Festivos): it is not worked out from the liturgical calendar.
+- A vigil on Saturday is the recurrence "Sáb" plus "Vísperas". "Vísperas" alone is the eve of each holy day.
+- Until a site has its list of holy days, its "Festivos" / "Vísperas" events publish nothing for those days (the
+  build prints a warning).

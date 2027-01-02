@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import ICAL from "ical.js";
 import { buildDefaultMap, buildTypeTitles, mergeDefaults, findPlace, findPlaceByName, toArray } from "./calendar-core.js";
 import { buildRules, matches, parseDate, parseTime } from "./ics.js";
-import { isWeekToken, seasonMonths, seasonOf } from "./recurrence.js";
+import { isWeekToken, seasonMonths, seasonOf, isHolyToken, holyDatesFor, holyDays, HOLY_DAY, HOLY_EVE } from "./recurrence.js";
 import { toIsoWithOffset, parseGeo } from "./seo.js";
 import { slugify } from "./utils.js";
 import { TYPE_URIS, postalAddress } from "./schemaShared.js";
@@ -28,6 +28,28 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 const SCHEMA = "https://schema.org/";
 const CHECK_DAYS = 800; // how far ahead an imported rule is compared with its schedule
 const EDITOR_EPOCH = "2020-01-06"; // the editor's anchor for "biweekly" without a date
+const EMPTY_HOLY = { days: [], eves: [] };
+
+// Holy days (editor tokens `fe` / `ve`). Their schedules say "byDay: HolyDay" and the dates are published on
+// the HolyDay node itself, so they live under their own key: a reader that expands `eventSchedule` without
+// knowing HolyDay could otherwise turn them into a celebration every day. Readers that know the key use it;
+// everyone else gets the same celebrations as dated events (`superEvent` = the event that carries the schedule).
+export const HOLY_SCHEDULE = "holyDaySchedule";
+export const VOCAB = "https://parroquia.app/vocab#";
+const HOLY_CONTEXT = { [HOLY_SCHEDULE]: VOCAB + HOLY_SCHEDULE, date: { "@id": VOCAB + "date", "@type": "http://www.w3.org/2001/XMLSchema#date" } };
+const HOLY_NODES = {
+  [HOLY_DAY]: {
+    id: "HolyDay",
+    name: "Holy day",
+    description:
+      "Days of liturgical celebration (solemnities, feasts and holy days of obligation) of this parish. A schedule whose byDay is this day applies on every date listed in `date`.",
+  },
+  [HOLY_EVE]: {
+    id: "HolyDayEve",
+    name: "Eve of a holy day",
+    description: "The evening before each holy day (anticipated Mass). A schedule whose byDay is this day applies on every date listed in `date`.",
+  },
+};
 const WEEKDAY = /^([+-]?\d)?(mo|tu|we|th|fr|sa|su)$/;
 // Names of the seasons' schedules. `identifier` (propertyID "season") is the key to read; the name is for people.
 const SEASON_NAMES = { summer: "Summer schedule", winter: "Winter schedule" };
@@ -84,7 +106,7 @@ const madridDay = (date) => date.toLocaleDateString("en-CA", { timeZone: TZ });
 const madridTime = (date) => date.toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** Days (YYYY-MM-DD, within `window`) of one native event, type defaults already merged. */
-export function nativeDays(e, window, warn = () => {}) {
+export function nativeDays(e, window, warn = () => {}, holy = EMPTY_HOLY) {
   const dates = toArray(e.date).map(toDay).filter(Boolean).sort();
   const tokens = toArray(e.rrule).join(",").toLowerCase().split(",").map((t) => t.trim()).filter((t) => t && t !== "never");
   const except = new Set(toArray(e.except).map(toDay));
@@ -93,12 +115,13 @@ export function nativeDays(e, window, warn = () => {}) {
   if (tokens.length) {
     const has = (t) => tokens.includes(t);
     const weeks = tokens.filter(isWeekToken);
-    // "ve" (vigil) is published on Saturdays. Eves of holy days are not known.
-    const weekdays = tokens.filter((t) => WEEKDAY.test(t) || t === "ve").map((t) => (t === "ve" ? "SA" : t.toUpperCase()));
+    // "fe" (holy days) and "ve" (their eves) are dates of the site's list, not weekdays.
+    const weekdays = tokens.filter((t) => WEEKDAY.test(t)).map((t) => t.toUpperCase());
     const rules = buildRules(weekdays, weeks);
-    const unknown = tokens.filter((t) => !WEEKDAY.test(t) && !/^(ve|week[1-5]|weeklast|summer|winter|biweekly|monthly|yearly)$/.test(t));
+    const unknown = tokens.filter((t) => !WEEKDAY.test(t) && !/^(fe|ve|week[1-5]|weeklast|summer|winter|biweekly|monthly|yearly)$/.test(t));
     if (unknown.length) warn(`unknown recurrence "${unknown.join(", ")}"`);
-    if (has("ve")) warn("vigil published on Saturdays only, not on the eves of holy days");
+    const holyDates = new Set(holyDatesFor(tokens, holy));
+    if (tokens.some(isHolyToken) && !holyDates.size) warn('"fe" / "ve" need the holy days of the site (Eventos > Festivos): nothing published for them');
 
     const start = dates[0];
     if (!start && (has("monthly") || has("yearly"))) warn('"monthly" / "yearly" need a date');
@@ -119,7 +142,8 @@ export function nativeDays(e, window, warn = () => {}) {
       // With "which weekday of the month" (week2, -1su), "monthly" only restates it.
       const monthly = has("monthly") && !rules.some((r) => r.n !== null) && start && inSeason && day.slice(8) === start.slice(8);
       const yearly = has("yearly") && start && day.slice(5) === start.slice(5);
-      if (weekly || fortnight || monthly || yearly) days.add(day);
+      const holyDay = inSeason && holyDates.has(day);
+      if (weekly || fortnight || monthly || yearly || holyDay) days.add(day);
     }
   }
   return [...days].filter((d) => d >= window.from && d <= window.to && !except.has(d)).sort();
@@ -135,7 +159,8 @@ const parts = (day) => {
 
 /*
  * An atom is one recurrence with a single byDay value (or none):
- * { n, unit: "D"|"W"|"M"|"Y", byDay?, byMonthDay?: [], byMonth?: [], startDate?, endDate?, except: Set }
+ * { n, unit: "D"|"W"|"M"|"Y", byDay?, byMonthDay?: [], byMonth?: [], startDate?, endDate?, except: Set, holy?: Set }
+ * A holy atom (byDay "fe" | "ve", unit "D") fires only on the days of its `holy` set: the site's holy days or their eves.
  * startDate is mandatory when n > 1: it fixes which weeks / months are the active ones.
  */
 const period = (day, unit) => {
@@ -153,6 +178,7 @@ function fires(a, day) {
   const date = parts(day);
   if (a.byMonth && !a.byMonth.includes(date.m)) return false;
   if (a.byMonthDay && !a.byMonthDay.includes(date.d)) return false;
+  if (a.holy) return a.holy.has(day);
   if (!a.byDay) return true;
   if (a.byDay.startsWith(SCHEMA)) return a.byDay === dayUrl(weekday(day));
   return matches(date, buildRules([a.byDay]));
@@ -167,17 +193,17 @@ function firstFiring(a, from) {
  * One native event -> { atoms, dates, except }. `dates` are the single celebrations
  * that no atom covers. Rules a Schedule cannot express come back as dates only.
  */
-export function nativeSeries(e, window, warn = () => {}) {
+export function nativeSeries(e, window, warn = () => {}, holy = EMPTY_HOLY) {
   const explicit = toArray(e.date).map(toDay).filter(Boolean).sort();
   const except = new Set(toArray(e.except).map(toDay).filter(Boolean));
   const tokens = toArray(e.rrule).join(",").toLowerCase().split(",").map((t) => t.trim()).filter((t) => t && t !== "never");
-  const expanded = nativeDays(e, window, warn); // also reports odd tokens
+  const expanded = nativeDays(e, window, warn, holy); // also reports odd tokens
   const single = (days) => days.filter((d) => d >= window.from && !except.has(d));
   if (!tokens.length) return { atoms: [], dates: single(explicit), except };
 
   const has = (t) => tokens.includes(t);
   const weeks = tokens.filter(isWeekToken);
-  const weekdays = tokens.filter((t) => WEEKDAY.test(t) || t === "ve").map((t) => (t === "ve" ? "SA" : t.toUpperCase()));
+  const weekdays = tokens.filter((t) => WEEKDAY.test(t)).map((t) => t.toUpperCase());
   const rules = buildRules(weekdays, weeks);
   const start = explicit[0];
   // A season limits every rule to its months, except "yearly" (a feast keeps its own month).
@@ -215,6 +241,11 @@ export function nativeSeries(e, window, warn = () => {}) {
   }
   if (start && has("monthly") && !rules.some((r) => r.n !== null)) push({ unit: "M", byMonthDay: [parts(start).d] });
   if (start && has("yearly")) push({ unit: "Y", byMonth: [parts(start).m], byMonthDay: [parts(start).d] });
+  // holy days and their eves: one atom each, firing on the dates of the site's list
+  for (const t of tokens.filter(isHolyToken)) {
+    const dates = new Set(holyDatesFor([t], holy));
+    if (dates.size) push({ unit: "D", byDay: t, holy: dates });
+  }
 
   return { atoms, dates: single(explicit).filter((d) => !atoms.some((a) => fires(a, d))), except };
 }
@@ -371,7 +402,7 @@ export function icsSeries(text, window, warn = () => {}) {
 const ruleKey = (a, time) => JSON.stringify([time, a.n, a.unit, a.byDay, a.byMonthDay, a.byMonth, a.season, a.n > 1 ? phase(a, a.startDate) : 0]);
 
 /** Joins the same rule coming from two sources, then weekdays that share everything else. */
-function toSchedules(entries, today) {
+function toSchedules(entries, today, holyIris = {}) {
   const byRule = new Map();
   for (const entry of entries) {
     const key = ruleKey(entry.atom, entry.time);
@@ -421,7 +452,7 @@ function toSchedules(entries, today) {
       name: rule.season ? SEASON_NAMES[rule.season] : undefined,
       identifier: rule.season ? { "@type": "PropertyValue", propertyID: "season", value: rule.season } : undefined,
       repeatFrequency: `P${rule.n}${rule.unit}`,
-      byDay: days.length ? list(days.sort((a, b) => cmp(order(a), order(b)))) : undefined,
+      byDay: days.length ? list(days.sort((a, b) => cmp(order(a), order(b))).map((d) => holyIris[d] ?? d)) : undefined,
       byMonthDay: rule.byMonthDay ? list(rule.byMonthDay) : undefined,
       byMonth: rule.byMonth ? list(rule.byMonth) : undefined,
       startDate,
@@ -451,6 +482,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   // Same @id as the Organization in the pages' own JSON-LD (seo.js), so both graphs point at one entity.
   const org = siteName ? { "@type": "Organization", "@id": `${base}/#organization`, name: siteName, url: `${base}/` } : null;
   const defaults = buildDefaultMap(config);
+  const holy = holyDays(config);
   const places = new Map();
   const groups = new Map(); // one per type + place + name + notes + language
 
@@ -545,7 +577,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
     if (!FEED_TYPES.includes(type)) continue;
     const e = mergeDefaults(evt, defaults[type]);
     const name = e.title || e.summary || defaults[type]?.name || typeTitles[type] || type;
-    const { atoms, dates } = nativeSeries(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`));
+    const { atoms, dates } = nativeSeries(e, window, (w) => warnings.add(`"${name}" (${type}): ${w}`), holy);
     const times = toArray(e.times).join("||").split("||").filter(Boolean);
     const locations = toArray(e.location).filter(Boolean);
     for (const time of times.length ? times : [null]) {
@@ -572,14 +604,37 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   }
 
   const events = [];
+  const holyIris = Object.fromEntries(Object.entries(HOLY_NODES).map(([token, node]) => [token, `${feedUrl}#${node.id}`]));
+  const holyIriSet = new Set(Object.values(holyIris));
+  const isHolySchedule = (s) => [s.byDay].flat().some((d) => holyIriSet.has(d));
+  const usedHoly = new Set();
+  const datedId = (event, day, clock) => `${event["@id"]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`;
   for (const { event, recurring, single } of groups.values()) {
-    const eventSchedule = toSchedules(recurring, today);
-    if (eventSchedule.length) events.push({ ...event, eventSchedule: list(eventSchedule) });
+    const schedules = toSchedules(recurring, today, holyIris);
+    const holySchedules = schedules.filter(isHolySchedule);
+    const regular = schedules.filter((s) => !isHolySchedule(s));
+    holySchedules.forEach((s) => [s.byDay].flat().forEach((d) => usedHoly.add(d)));
+    if (schedules.length) {
+      events.push({ ...event, eventSchedule: regular.length ? list(regular) : undefined, [HOLY_SCHEDULE]: holySchedules.length ? list(holySchedules) : undefined });
+    }
     for (const { day, clock } of single.values()) {
       // already said by a schedule?
       if (recurring.some((r) => r.time === clock && fires(r.atom, day) && !r.atom.except.has(day))) continue;
-      events.push({ ...event, "@id": `${event["@id"]}-${day.replaceAll("-", "")}T${clock.replace(":", "")}`, startDate: toIsoWithOffset(day, clock) });
+      events.push({ ...event, "@id": datedId(event, day, clock), startDate: toIsoWithOffset(day, clock) });
     }
+    // The holy-day schedules again, date by date, for readers that only know dated events. `superEvent` is the
+    // event that carries the schedule: a reader that expands the schedule skips these. A day that a weekly schedule
+    // of the same event already has at that time is one celebration, and stays with that schedule.
+    const copies = new Map();
+    for (const { atom, time } of recurring) {
+      if (!atom.holy) continue;
+      for (let day = window.from; day <= window.to; day = addDays(day, 1)) {
+        if (!fires(atom, day) || atom.except.has(day)) continue;
+        if (recurring.some((r) => !r.atom.holy && r.time === time && fires(r.atom, day) && !r.atom.except.has(day))) continue;
+        copies.set(datedId(event, day, time), { ...event, "@id": datedId(event, day, time), startDate: toIsoWithOffset(day, time), superEvent: { "@id": event["@id"] } });
+      }
+    }
+    events.push(...copies.values());
   }
   // With no celebration at all, the places alone are still published (they are the listing), unless nothing
   // was ever set up or something was left out: then "nothing is celebrated" would not be true.
@@ -588,8 +643,18 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
   if (!events.length && !(places.size && configured && !leftOut)) return { feed: null, warnings: [...warnings] };
 
   events.sort((a, b) => cmp(a["@id"], b["@id"]));
+  // The HolyDay nodes say what the byDay value means and carry its dates (only the ones still to come).
+  const holyNodes = Object.entries(HOLY_NODES)
+    .filter(([token]) => usedHoly.has(holyIris[token]))
+    .map(([token, node]) => ({
+      "@type": "DayOfWeek",
+      "@id": holyIris[token],
+      name: node.name,
+      description: node.description,
+      date: (token === HOLY_DAY ? holy.days : holy.eves).filter((d) => d >= today),
+    }));
   const feed = {
-    "@context": "https://schema.org",
+    "@context": usedHoly.size ? ["https://schema.org", HOLY_CONTEXT] : "https://schema.org",
     "@graph": [
       {
         "@type": "DataFeed",
@@ -604,6 +669,7 @@ export function buildEventsFeed({ config = {}, sources = [], now = new Date(), d
       },
       ...(org ? [org] : []),
       ...places.values(),
+      ...holyNodes,
       ...events,
     ],
   };

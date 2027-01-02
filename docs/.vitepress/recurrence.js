@@ -59,3 +59,44 @@ export function seasonMonths(tokens) {
   const season = seasonOf(tokens);
   return season ? SEASON_MONTHS[season] : null;
 }
+
+// --- Holy days ----------------------------------------------------------------------------
+// `fe` ("Festivos") = every day of the site's list of holy days, `ve` ("Vísperas") = the eve of each one.
+// Neither means a weekday: "Sábados y vísperas" is `sa` + `ve`, "Domingos y festivos" is `su` + `fe`.
+// The list is the parish's own (it depends on the diocese, the town's patron and the year), so it is
+// entered in the editor (config.calendar.holydays, a list of YYYY-MM-DD) and never guessed.
+export const HOLY_DAY = "fe";
+export const HOLY_EVE = "ve";
+export const isHolyToken = (token) => token === HOLY_DAY || token === HOLY_EVE;
+
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 86400000;
+
+/** "2027-08-15" or the editor's legacy "15/08/2027" -> "2027-08-15"; anything else (or an impossible date) -> null. */
+function toIsoDay(value) {
+  const s = String(value ?? "").trim();
+  const legacy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  const iso = legacy ? `${legacy[3]}-${legacy[2].padStart(2, "0")}-${legacy[1].padStart(2, "0")}` : s;
+  const m = ISO_DAY.exec(iso);
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+const shiftDay = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** The site's holy days and their eves, as sorted ISO days: { days, eves }. Invalid values are dropped. */
+export function holyDays(config) {
+  const raw = config?.calendar?.holydays;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const days = [...new Set(list.map(toIsoDay).filter(Boolean))].sort();
+  return { days, eves: [...new Set(days.map((d) => shiftDay(d, -1)))].sort() };
+}
+
+/** The days (ISO, sorted) the holy tokens among `tokens` stand for: `fe` the holy days, `ve` their eves. */
+export function holyDatesFor(tokens, holy) {
+  const out = new Set();
+  if (tokens.includes(HOLY_DAY)) holy.days.forEach((d) => out.add(d));
+  if (tokens.includes(HOLY_EVE)) holy.eves.forEach((d) => out.add(d));
+  return [...out].sort();
+}

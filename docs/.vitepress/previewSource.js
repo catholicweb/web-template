@@ -36,7 +36,7 @@ export function previewCalendar(config, published = []) {
 
 // One event as the build sees it (type defaults merged), even if it is already past.
 function builtEvent(config, raw) {
-  return buildEvents({ ...config, calendar: { events: { list: [raw] } } }, new Date(0))[0];
+  return buildEvents({ ...config, calendar: { ...config.calendar, events: { list: [raw] } } }, new Date(0))[0];
 }
 
 // `source.kind`: "place" | "type" | "type-defaults" | "event" | "page" (or absent).
